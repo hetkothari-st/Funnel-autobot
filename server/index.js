@@ -4,59 +4,55 @@ import { WebSocketServer, WebSocket } from 'ws';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+import { accountsFromEnv, checkCredentials, readCookie, sessionCookie, clearedSessionCookie, SESSION_COOKIE } from './auth.js';
+import { createHubLink, attachFeedClient } from './zerodhaFeed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
+app.set('trust proxy', 1); // Railway terminates TLS in front of us
 app.use(express.json());
 
 const PORT = process.env.PORT || 8080;
-const BROKER_WS = process.env.BROKER_WS || 'ws://115.242.15.134:19101';
 const MEGATRADER_API = process.env.MEGATRADER_API_URL || 'http://192.168.6.164:16006';
 
-const SUPABASE_URL = process.env.SUPABASE_URL || '';
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY || '';
+// Live prices come from Zerodha through the funnel ws-hub (server-to-server /internal path).
+const HUB_WS_URL = process.env.HUB_WS_URL || 'wss://ws-hub-production-115e.up.railway.app/internal';
+const HUB_SHARED_SECRET = process.env.HUB_SHARED_SECRET || '';
 
-// Session management (in-memory) — keyed by username
+const accounts = accountsFromEnv(process.env);
+if (!accounts.length) console.error('[auth] No logins configured. Set MASTER_USERNAME and MASTER_PASSWORD, or MASTER_USERS.');
+
+// Session management (in-memory) — keyed by username, one session per user
 const activeSessions = new Map();
 
-async function validateCredentials(username, password) {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) {
-    console.error('[auth] SUPABASE_URL or SUPABASE_SERVICE_KEY not configured');
-    return { ok: false, error: 'Server auth not configured. Set SUPABASE_URL and SUPABASE_SERVICE_KEY env vars.' };
+function userForToken(token) {
+  if (!token) return null;
+  for (const [username, session] of activeSessions) {
+    if (session.sessionToken === token) return username;
   }
-  try {
-    const url = `${SUPABASE_URL}/rest/v1/app_users?username=eq.${encodeURIComponent(username)}&is_active=eq.true&select=username,password`;
-    const res = await fetch(url, {
-      headers: {
-        'apikey': SUPABASE_SERVICE_KEY,
-        'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`,
-        'Content-Type': 'application/json',
-      },
-    });
-    if (!res.ok) return { ok: false, error: 'Authentication service unavailable.' };
-    const rows = await res.json();
-    if (rows.length === 0) return { ok: false, error: 'Invalid username or password.' };
-    if (rows[0].password !== password) return { ok: false, error: 'Invalid username or password.' };
-    return { ok: true, user: { username: rows[0].username } };
-  } catch (err) {
-    console.error('[auth] Supabase error:', err.message);
-    return { ok: false, error: 'Authentication service error. Try again.' };
-  }
+  return null;
 }
+
+const userForRequest = (req) => userForToken(readCookie(req.headers.cookie, SESSION_COOKIE));
+const isSecure = (req) => req.secure;
 
 // --- Auth endpoints ---
 app.post('/api/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) return res.json({ ok: false, error: 'Username and password are required.' });
 
-  const result = await validateCredentials(username, password);
-  if (!result.ok) return res.json(result);
+  const name = checkCredentials(accounts, username, password);
+  if (!name) {
+    console.warn(`[auth] Login rejected for "${String(username).trim().slice(0, 40)}"`);
+    return res.json({ ok: false, error: 'Invalid username or password.' });
+  }
 
   const sessionToken = crypto.randomBytes(32).toString('hex');
-  activeSessions.set(username, { sessionToken, connectedAt: Date.now() });
-  console.log(`[auth] Login SUCCESS for ${username}`);
-  return res.json({ ok: true, user: result.user, sessionToken });
+  activeSessions.set(name, { sessionToken, connectedAt: Date.now() });
+  console.log(`[auth] Login SUCCESS for ${name}`);
+  res.setHeader('Set-Cookie', sessionCookie(sessionToken, { secure: isSecure(req) }));
+  return res.json({ ok: true, user: { username: name }, sessionToken });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -67,6 +63,7 @@ app.post('/api/logout', (req, res) => {
       break;
     }
   }
+  res.setHeader('Set-Cookie', clearedSessionCookie({ secure: isSecure(req) }));
   res.json({ ok: true });
 });
 
@@ -75,6 +72,8 @@ app.post('/api/validate-session', (req, res) => {
   if (!sessionToken) return res.json({ ok: false });
   for (const [username, session] of activeSessions) {
     if (session.sessionToken === sessionToken) {
+      // Re-issue the cookie so sessions from before the cookie existed can open /ws and /autobot.
+      res.setHeader('Set-Cookie', sessionCookie(sessionToken, { secure: isSecure(req) }));
       return res.json({ ok: true, user: { username } });
     }
   }
@@ -83,6 +82,7 @@ app.post('/api/validate-session', (req, res) => {
 
 // --- Megatrader API proxy ---
 app.all('/megatrader-api/*', async (req, res) => {
+  if (!userForRequest(req)) return res.status(401).json({ Error: 'Sign in first.' });
   const targetPath = req.originalUrl.replace(/^\/megatrader-api/, '');
   const targetUrl = `${MEGATRADER_API}${targetPath}`;
   const controller = new AbortController();
@@ -134,8 +134,13 @@ app.all('/megatrader-api/*', async (req, res) => {
 const mainDist = path.join(__dirname, '..', 'dist');
 app.use(express.static(mainDist));
 
-// Autobot app at /autobot/
+// Autobot app at /autobot/ — pages need a signed-in session (assets stay public)
 const autobotDist = path.join(__dirname, '..', 'dist-autobot');
+app.use('/autobot', (req, res, next) => {
+  const isPage = req.method === 'GET' && !path.extname(req.path);
+  if (isPage && !userForRequest(req)) return res.redirect('/');
+  next();
+});
 app.use('/autobot', express.static(autobotDist));
 
 // SPA fallback for autobot
@@ -151,73 +156,26 @@ app.get('*', (req, res) => {
 
 // --- HTTP Server + WebSocket ---
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const hub = HUB_SHARED_SECRET ? createHubLink({ url: HUB_WS_URL, secret: HUB_SHARED_SECRET }).start() : null;
+if (!hub) console.error('[feed] HUB_SHARED_SECRET not set — live prices are off');
 
-wss.on('connection', (clientWs) => {
-  console.log('[WS] Client connected, opening upstream to broker...');
-  const upstream = new WebSocket(BROKER_WS);
-
-  // Buffer client→upstream messages that arrive before upstream is OPEN.
-  // Without this, the client's Login payload (sent immediately on its onopen)
-  // is dropped because upstream is still CONNECTING.
-  const pendingToUpstream = [];
-  let upstreamReady = false;
-
-  upstream.on('open', () => {
-    console.log(`[WS] Upstream broker connected (flushing ${pendingToUpstream.length} buffered msg)`);
-    upstreamReady = true;
-    while (pendingToUpstream.length > 0) {
-      const msg = pendingToUpstream.shift();
-      try {
-        upstream.send(msg);
-      } catch (e) {
-        console.error('[WS] Flush send error:', e.message);
-      }
-    }
-  });
-
-  upstream.on('message', (data) => {
-    if (clientWs.readyState === WebSocket.OPEN) {
-      const text = typeof data === 'string' ? data : data.toString('utf8');
-      clientWs.send(text);
-    }
-  });
-
-  upstream.on('close', () => {
-    if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
-  });
-
-  upstream.on('error', (err) => {
-    console.error('[WS] Upstream error:', err.message);
-    if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
-  });
-
-  clientWs.on('message', (data) => {
-    const text = typeof data === 'string' ? data : data.toString('utf8');
-    if (upstreamReady && upstream.readyState === WebSocket.OPEN) {
-      upstream.send(text);
-    } else if (upstream.readyState === WebSocket.CONNECTING) {
-      pendingToUpstream.push(text);
-    }
-    // else: upstream closed/closing — drop
-  });
-
-  clientWs.on('close', () => {
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close();
-    }
-  });
-
-  clientWs.on('error', (err) => {
-    console.error('[WS] Client error:', err.message);
-    if (upstream.readyState === WebSocket.OPEN) upstream.close();
-  });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  // Only signed-in users get the feed (the browser sends the session cookie on the upgrade).
+  verifyClient: ({ req }, done) => (userForRequest(req) ? done(true) : done(false, 401, 'Sign in first')),
 });
 
-// --- Log outbound IP for broker whitelisting ---
+wss.on('connection', (clientWs) => {
+  if (!hub) return clientWs.close(1013, 'Live prices are not configured');
+  attachFeedClient(clientWs, hub);
+});
+
+// --- Log outbound IP (for Megatrader order API whitelisting) ---
 server.listen(PORT, async () => {
   console.log(`[Server] Running on port ${PORT}`);
-  console.log(`[Server] Broker WS: ${BROKER_WS}`);
+  console.log(`[Server] Price feed: Zerodha via ${HUB_WS_URL}`);
+  console.log(`[Server] Logins: ${accounts.map((a) => a.username).join(', ') || 'none'}`);
   console.log(`[Server] Megatrader API: ${MEGATRADER_API}`);
   try {
     const res = await fetch('https://api.ipify.org?format=text');
