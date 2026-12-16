@@ -3,7 +3,7 @@ import { useMarketData } from './hooks/useMarketData';
 import { useAutomationEngine } from './engine/useAutomationEngine';
 import { megaTraderAPI } from './utils/megaTraderAPI';
 import contractsData from './contracts_nsefo.json';
-import { Activity, Settings2, Play, Square, Plus, Trash2, Cpu, Zap, ChevronDown, Check, Search, RefreshCw, Wifi, ShieldCheck, Layers, Database } from 'lucide-react';
+import { Activity, Settings2, Play, Square, Plus, Trash2, Cpu, Zap, ChevronDown, Check, Search, RefreshCw, Wifi, Layers, Database } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 // eslint-disable-next-line no-unused-vars
@@ -518,10 +518,7 @@ function App() {
                 ...prev,
                 threshold: first.autoOrderThreshold ?? prev.threshold,
                 slicePercent: first.slicePercentage ?? prev.slicePercent,
-                slOffset: first.triggerPriceValue ?? prev.slOffset,
-                sellVolThreshold: first.sellVolThreshold ?? prev.sellVolThreshold,
-                sellSL: first.sellMaxSLPts ?? prev.sellSL,
-                sellTrailing: first.sellTrailing ?? prev.sellTrailing
+                orderSide: first.orderSide === 'sell' ? 'sell' : first.orderSide === 'buy' ? 'buy' : prev.orderSide
               }));
             }
           }
@@ -551,31 +548,20 @@ function App() {
   const [allowNonZeroDecimals, setAllowNonZeroDecimals] = useState(false);
   const [stagedThreshold, setStagedThreshold] = useState(15000);
   const [stagedSlicePercent, setStagedSlicePercent] = useState(10);
-  const [stagedSLOffset, setStagedSLOffset] = useState(0);
-
-  // --- Sell Settings ---
-  const [stagedSellVolThreshold, setStagedSellVolThreshold] = useState(10); // Volume threshold for liquidation
-  const [stagedSellSL, setStagedSellSL] = useState(5);  // Stop Loss pts
-  const [stagedSellTrailing, setStagedSellTrailing] = useState(false);
+  const [stagedOrderSide, setStagedOrderSide] = useState('buy'); // 'buy' | 'sell' — direction of every auto order
 
   // --- Applied Settings (Source of truth for engine) ---
   const [appliedSettings, setAppliedSettings] = useState({
     threshold: 15000,
     slicePercent: 10,
-    slOffset: 0,
-    sellVolThreshold: 10,
-    sellSL: 5,
-    sellTrailing: false
+    orderSide: 'buy'
   });
 
   const isSettingsDirty = useMemo(() => {
     return stagedThreshold !== appliedSettings.threshold ||
       stagedSlicePercent !== appliedSettings.slicePercent ||
-      stagedSLOffset !== appliedSettings.slOffset ||
-      stagedSellVolThreshold !== appliedSettings.sellVolThreshold ||
-      stagedSellSL !== appliedSettings.sellSL ||
-      stagedSellTrailing !== appliedSettings.sellTrailing;
-  }, [stagedThreshold, stagedSlicePercent, stagedSLOffset, stagedSellVolThreshold, stagedSellSL, stagedSellTrailing, appliedSettings]);
+      stagedOrderSide !== appliedSettings.orderSide;
+  }, [stagedThreshold, stagedSlicePercent, stagedOrderSide, appliedSettings]);
 
 
   // --- Persistence ---
@@ -788,9 +774,7 @@ function App() {
     positions,
     autoOrderThreshold: appliedSettings.threshold,
     autoOrderSlicePercentage: appliedSettings.slicePercent,
-    triggerPriceValue: appliedSettings.slOffset,
-    sellVolThreshold: appliedSettings.sellVolThreshold,
-    sellMaxSLPts: appliedSettings.sellSL,
+    orderSide: appliedSettings.orderSide,
     allowNonZeroDecimals,
     onLogEvent: addLogEvent,
     status
@@ -891,70 +875,6 @@ function App() {
     setMonitoredTokens(prev => prev.filter(t => t.id !== id));
   };
 
-  // --- Sell Automation logic ---
-  useEffect(() => {
-    if (!isAutomationEnabled) return;
-
-    const interval = setInterval(() => {
-      setPositions(prev => {
-        const nextPositions = { ...prev };
-        let hasChanges = false;
-
-        Object.keys(nextPositions).forEach(posKey => {
-          const pos = nextPositions[posKey];
-          if (!pos || pos.qty === 0) return;
-
-          const actualTkn = pos.tkn || posKey.split('_')[0];
-          const depth = depthData[actualTkn] || depthData[Number(actualTkn)];
-          if (!depth || !depth.depths || !depth.depths[0]) return;
-
-          const ltp = pos.qty > 0 ? depth.depths[0].BP : depth.depths[0].SP;
-          if (!ltp) return;
-
-          const pnlPts = pos.qty > 0 ? (ltp - pos.avgPrice) : (pos.avgPrice - ltp);
-
-          // Update high water mark
-          if (pnlPts > (pos.maxPnlPts || 0)) {
-            nextPositions[posKey] = { ...pos, maxPnlPts: pnlPts };
-            hasChanges = true;
-          }
-
-          const currentPos = nextPositions[posKey];
-
-          // Find settings for this monitor
-          const mToken = monitoredTokens.find(t => t.monitorId === pos.monitorId);
-          const mSellSL = mToken?.sellMaxSLPts ?? appliedSettings.sellSL;
-          const mSellTrailing = mToken?.sellTrailing ?? appliedSettings.sellTrailing;
-
-          // Check Stop Loss (with Trailing support)
-          if (mSellSL > 0) {
-            let threshold = -mSellSL;
-            if (mSellTrailing && currentPos.maxPnlPts > 0) {
-              // Trail: Exit if pnl drops below maxPnl - SL
-              threshold = currentPos.maxPnlPts - mSellSL;
-            }
-
-            if (pnlPts <= threshold) {
-              const reason = mSellTrailing ? `Trailing SL Hit` : `Stop Loss Hit`;
-              addLogEvent(`${reason} for ${pos.symbol} (${pnlPts.toFixed(2)} pts)`, "error", {
-                token: pos.symbol,
-                side: pos.qty > 0 ? 'SELL' : 'BUY',
-                qty: Math.abs(pos.qty),
-                price: ltp,
-                status: 'SL HIT',
-                monitorId: pos.monitorId
-              }, pos.monitorId);
-              handleSquareOff({ tkn: actualTkn, monitorId: pos.monitorId, index: pos.symbol.split(' ')[0], strike: pos.strike, type: pos.type, symbol: pos.symbol });
-            }
-          }
-        });
-
-        return hasChanges ? nextPositions : prev;
-      });
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [isAutomationEnabled, depthData, appliedSettings, handleSquareOff]);
 
   const clearOrderHistory = () => setExecutedOrders([]);
   const clearLogs = () => setLogs([]);
@@ -1012,20 +932,14 @@ function App() {
   useEffect(() => {
     setStagedThreshold(appliedSettings.threshold);
     setStagedSlicePercent(appliedSettings.slicePercent);
-    setStagedSLOffset(appliedSettings.slOffset);
-    setStagedSellVolThreshold(appliedSettings.sellVolThreshold);
-    setStagedSellSL(appliedSettings.sellSL);
-    setStagedSellTrailing(appliedSettings.sellTrailing);
+    setStagedOrderSide(appliedSettings.orderSide);
   }, [appliedSettings]);
 
   const applySettings = () => {
     const nextSettings = {
       threshold: stagedThreshold,
       slicePercent: stagedSlicePercent,
-      slOffset: stagedSLOffset,
-      sellVolThreshold: stagedSellVolThreshold,
-      sellSL: stagedSellSL,
-      sellTrailing: stagedSellTrailing
+      orderSide: stagedOrderSide
     };
     setAppliedSettings(nextSettings);
 
@@ -1037,10 +951,7 @@ function App() {
         settings: {
           autoOrderThreshold: nextSettings.threshold,
           slicePercentage: nextSettings.slicePercent,
-          triggerPriceValue: nextSettings.slOffset,
-          sellVolThreshold: nextSettings.sellVolThreshold,
-          sellMaxSLPts: nextSettings.sellSL,
-          sellTrailing: nextSettings.sellTrailing
+          orderSide: nextSettings.orderSide
         }
       }, '*');
     }
@@ -1168,8 +1079,8 @@ function App() {
           style={{ width: `${colWidths[0]}%` }}
           className="flex flex-col gap-4 h-full min-h-0 flex-shrink-0 overflow-hidden"
         >
-          {/* Window 1: Order Config (30%) */}
-          <div className="h-[30%] glass-card rounded-xl flex flex-col border border-white/10 bg-black/40 shadow-2xl overflow-hidden">
+          {/* Window 1: Order Config */}
+          <div className="h-[45%] glass-card rounded-xl flex flex-col border border-white/10 bg-black/40 shadow-2xl overflow-hidden">
             <div className="p-2 border-b border-white/10 bg-white/[0.03]">
               <div className="flex items-center gap-2">
                 <Settings2 size={14} className="text-blue-400" />
@@ -1188,51 +1099,30 @@ function App() {
                   className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-cyan-400 focus:border-cyan-500/50 outline-none transition-all" placeholder="65" />
               </div>
               <div className="space-y-0.5">
-                <label className="text-[9px] uppercase font-black text-rose-400/80 tracking-widest">S/L Offset</label>
-                <input type="number" value={stagedSLOffset} onChange={e => setStagedSLOffset(Number(e.target.value))}
-                  className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-rose-400 focus:border-rose-500/50 outline-none transition-all" />
-              </div>
-            </div>
-          </div>
-
-          {/* Window 2: Sell Automation (30%) */}
-          <div className="h-[30%] glass-card rounded-xl flex flex-col border border-white/10 bg-black/40 shadow-2xl overflow-hidden">
-            <div className="p-2 border-b border-white/10 bg-white/[0.03]">
-              <div className="flex items-center gap-2">
-                <ShieldCheck size={14} className="text-emerald-400" />
-                <h2 className="text-[10px] font-black uppercase tracking-widest text-white/90">Global Sell</h2>
-              </div>
-            </div>
-            <div className="flex-1 p-2 space-y-2 overflow-y-auto custom-scrollbar">
-              <div className="grid grid-cols-1 gap-2">
-                <div className="space-y-0.5">
-                  <label className="text-[9px] uppercase font-black text-emerald-400/80 tracking-widest">Sell Vol Threshold</label>
-                  <input type="number" value={stagedSellVolThreshold} onChange={e => setStagedSellVolThreshold(Number(e.target.value))}
-                    className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-emerald-400 focus:outline-none focus:border-emerald-500/50 transition-all placeholder:opacity-20" placeholder="10000" />
+                <label className="text-[9px] uppercase font-black text-white/50 tracking-widest">Order Side</label>
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-black/60 border border-white/10 rounded-lg" role="radiogroup" aria-label="Order side">
+                  {[
+                    { value: 'buy', label: 'Buy', on: 'bg-emerald-500/90 text-white' },
+                    { value: 'sell', label: 'Sell', on: 'bg-rose-500/90 text-white' },
+                  ].map(opt => (
+                    <button key={opt.value} type="button" role="radio" aria-checked={stagedOrderSide === opt.value}
+                      onClick={() => setStagedOrderSide(opt.value)}
+                      className={cn(
+                        "py-1 rounded-md text-[10px] font-black uppercase tracking-widest transition-all",
+                        stagedOrderSide === opt.value ? opt.on : "text-white/40 hover:text-white/70"
+                      )}>
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
-                <div className="space-y-0.5">
-                  <label className="text-[9px] uppercase font-black text-rose-400/80 tracking-widest">Max SL (pts)</label>
-                  <input type="number" value={stagedSellSL} onChange={e => setStagedSellSL(Number(e.target.value))}
-                    className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-rose-400 focus:outline-none focus:border-rose-500/50 transition-all" />
-                </div>
+                <p className="text-[9px] text-white/30 leading-tight">
+                  {stagedOrderSide === 'buy'
+                    ? 'Buys when buyers queued at a price reach the threshold, 10 paise above it.'
+                    : 'Sells held quantity when sellers queued at a price reach the threshold, 10 paise below it.'}
+                </p>
               </div>
-              {/* <div className="flex items-center justify-between p-3 bg-white/5 rounded-xl border border-white/5">
-                <label className="text-[11px] uppercase font-black text-white/50 tracking-widest">Trailing Liquidation</label>
-                <button
-                  onClick={() => setStagedSellTrailing(!stagedSellTrailing)}
-                  className={cn(
-                    "w-12 h-6 rounded-full relative transition-all duration-300 shadow-inner",
-                    stagedSellTrailing ? "bg-emerald-500" : "bg-white/10"
-                  )}
-                >
-                  <div className={cn(
-                    "absolute top-1 w-4 h-4 bg-white rounded-full transition-all duration-300 shadow-md",
-                    stagedSellTrailing ? "left-7" : "left-1"
-                  )} />
-                </button>
-              </div> */}
 
-              <div className="pt-2">
+              <div className="pt-1">
                 <button
                   onClick={applySettings}
                   className={cn(
