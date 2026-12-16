@@ -164,18 +164,6 @@ const MonitorDashboard = ({
         const saved = localStorage.getItem(`mt_slice_percentage_${id}`);
         return saved ? JSON.parse(saved) : 10;
     });
-    const [sellVolThreshold, setSellVolThreshold] = useState(() => {
-        const saved = localStorage.getItem(`mt_sell_vol_threshold_${id}`);
-        return saved ? JSON.parse(saved) : 0;
-    });
-    const [sellMaxSLPts, setSellMaxSLPts] = useState(() => {
-        const saved = localStorage.getItem(`mt_sell_max_sl_pts_${id}`);
-        return saved ? JSON.parse(saved) : 0;
-    });
-    const [sellTrailing, setSellTrailing] = useState(() => {
-        const saved = localStorage.getItem(`mt_sell_trailing_${id}`);
-        return saved ? JSON.parse(saved) : false;
-    });
 
     // --- Core Automation Refs ---
     const activeAccumulations = useRef({}); // Track timers per tokenId_side: { startTime, accumulatedQty, timerId }
@@ -221,18 +209,6 @@ const MonitorDashboard = ({
         localStorage.setItem(`mt_slice_percentage_${id}`, JSON.stringify(slicePercentage));
     }, [slicePercentage, id]);
 
-    useEffect(() => {
-        localStorage.setItem(`mt_sell_vol_threshold_${id}`, JSON.stringify(sellVolThreshold));
-    }, [sellVolThreshold, id]);
-
-    useEffect(() => {
-        localStorage.setItem(`mt_sell_max_sl_pts_${id}`, JSON.stringify(sellMaxSLPts));
-    }, [sellMaxSLPts, id]);
-
-    useEffect(() => {
-        localStorage.setItem(`mt_sell_trailing_${id}`, JSON.stringify(sellTrailing));
-    }, [sellTrailing, id]);
-
     // --- Subscription Management ---
     // Resubscribe on mount/reload if tokens exist
     useEffect(() => {
@@ -255,9 +231,6 @@ const MonitorDashboard = ({
                 if (settings.autoOrderThreshold !== undefined) setAutoOrderThreshold(settings.autoOrderThreshold);
                 if (settings.slicePercentage !== undefined) setSlicePercentage(settings.slicePercentage);
                 if (settings.triggerPriceValue !== undefined) setTriggerPriceValue(settings.triggerPriceValue);
-                if (settings.sellVolThreshold !== undefined) setSellVolThreshold(settings.sellVolThreshold);
-                if (settings.sellMaxSLPts !== undefined) setSellMaxSLPts(settings.sellMaxSLPts);
-                if (settings.sellTrailing !== undefined) setSellTrailing(settings.sellTrailing);
             }
         };
         window.addEventListener('message', handleSettingsUpdate);
@@ -272,10 +245,7 @@ const MonitorDashboard = ({
             autoOrderThreshold,
             autoOrderExecutionQty: 0, // Always use slice % calculation
             triggerPriceValue,
-            slicePercentage,
-            sellVolThreshold,
-            sellMaxSLPts,
-            sellTrailing
+            slicePercentage
         }));
         // EVEN IF EMPTY: Send the monitor's base settings to sync the sidebar
         const finalPayload = payload.length > 0 ? payload : [{
@@ -285,14 +255,11 @@ const MonitorDashboard = ({
             autoOrderExecutionQty: 0,
             triggerPriceValue,
             slicePercentage,
-            sellVolThreshold,
-            sellMaxSLPts,
-            sellTrailing,
             tkn: null, // Dummy for base sync
             symbol: `MONITOR ${id + 1} BASE`
         }];
         onSyncTokens(id, finalPayload);
-    }, [monitoredTokens, autoOrderThreshold, autoOrderExecutionQty, triggerPriceValue, slicePercentage, sellVolThreshold, sellMaxSLPts, sellTrailing, id, onSyncTokens]);
+    }, [monitoredTokens, autoOrderThreshold, autoOrderExecutionQty, triggerPriceValue, slicePercentage, id, onSyncTokens]);
 
     // --- Direct Audio Link (Low Latency) ---
     useEffect(() => {
@@ -615,12 +582,6 @@ const MonitorDashboard = ({
                     onUpdateTriggerPrice={setTriggerPriceValue}
                     slicePercentage={slicePercentage}
                     onUpdateSlicePercentage={setSlicePercentage}
-                    sellVolThreshold={sellVolThreshold}
-                    onUpdateSellVolThreshold={setSellVolThreshold}
-                    sellMaxSLPts={sellMaxSLPts}
-                    onUpdateSellMaxSLPts={setSellMaxSLPts}
-                    sellTrailing={sellTrailing}
-                    onUpdateSellTrailing={setSellTrailing}
                 />
             )}
         </div>

@@ -459,13 +459,7 @@ const VerticalLayout = ({
     triggerPriceValue,
     onUpdateTriggerPrice,
     slicePercentage,
-    onUpdateSlicePercentage,
-    sellVolThreshold,
-    onUpdateSellVolThreshold,
-    sellMaxSLPts,
-    onUpdateSellMaxSLPts,
-    sellTrailing,
-    onUpdateSellTrailing
+    onUpdateSlicePercentage
 }) => {
     // --- Top Bar State (Unchanged) ---
     const [globalIndex, setGlobalIndex] = useState('NIFTY');
@@ -485,8 +479,6 @@ const VerticalLayout = ({
     const [tempTimerSeconds, setTempTimerSeconds] = useState(timerSeconds);
     const [tempTriggerPrice, setTempTriggerPrice] = useState(triggerPriceValue);
     const [tempSlicePercentage, setTempSlicePercentage] = useState(slicePercentage);
-    const [tempSellVolThreshold, setTempSellVolThreshold] = useState(sellVolThreshold);
-    const [tempSellMaxSLPts, setTempSellMaxSLPts] = useState(sellMaxSLPts);
 
     // Throttle for activity sorting
     const lastActivitySortRef = useRef(0);
@@ -499,9 +491,7 @@ const VerticalLayout = ({
         setTempTimerSeconds(timerSeconds);
         setTempTriggerPrice(triggerPriceValue);
         setTempSlicePercentage(slicePercentage);
-        setTempSellVolThreshold(sellVolThreshold);
-        setTempSellMaxSLPts(sellMaxSLPts);
-    }, [autoOrderThreshold, autoOrderExecutionQty, targetTotalQty, timerSeconds, triggerPriceValue, slicePercentage, sellVolThreshold, sellMaxSLPts]);
+    }, [autoOrderThreshold, autoOrderExecutionQty, targetTotalQty, timerSeconds, triggerPriceValue, slicePercentage]);
 
     // --- Horizontal Auto-Scroll Logic ---
     useEffect(() => {
@@ -903,64 +893,6 @@ const VerticalLayout = ({
                                     <p className="text-[9px] text-white/30 leading-tight">Slice percentage for auto orders.</p>
                                 </div>
 
-                                {/* 6. Sell Vol Threshold */}
-                                <div className="bg-white/5 border border-white/5 rounded p-2 flex flex-col gap-1.5 hover:border-rose-500/30 transition-colors group">
-                                    <label className="text-[9px] text-white/40 uppercase font-black tracking-widest group-hover:text-rose-400 transition-colors">6. Sell Vol Threshold</label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="number"
-                                            value={tempSellVolThreshold}
-                                            onChange={(e) => setTempSellVolThreshold(e.target.value)}
-                                            onBlur={(e) => onUpdateSellVolThreshold(parseInt(e.target.value) || 0)}
-                                            className="bg-transparent border-none text-[13px] font-bold text-rose-400 w-full focus:outline-none [&::-webkit-inner-spin-button]:appearance-none"
-                                            placeholder="Qty"
-                                        />
-                                        <button
-                                            onClick={() => onUpdateSellVolThreshold(parseInt(tempSellVolThreshold) || 0)}
-                                            className={cn("text-[9px] font-bold px-2 py-1 rounded transition-colors", parseInt(tempSellVolThreshold) !== sellVolThreshold ? "bg-rose-600 text-white" : "bg-white/10 text-white/30")}
-                                        >
-                                            SET
-                                        </button>
-                                    </div>
-                                    <p className="text-[9px] text-white/30 leading-tight">Liquidation vol threshold.</p>
-                                </div>
-
-                                {/* 7. Max SL (Pts) */}
-                                <div className="bg-white/5 border border-white/5 rounded p-2 flex flex-col gap-1.5 hover:border-red-500/30 transition-colors group">
-                                    <label className="text-[9px] text-white/40 uppercase font-black tracking-widest group-hover:text-red-400 transition-colors">7. Max SL (Pts)</label>
-                                    <div className="flex items-center gap-2">
-                                        <input
-                                            type="number"
-                                            step="0.05"
-                                            value={tempSellMaxSLPts}
-                                            onChange={(e) => setTempSellMaxSLPts(e.target.value)}
-                                            onBlur={(e) => onUpdateSellMaxSLPts(parseFloat(e.target.value) || 0)}
-                                            className="bg-transparent border-none text-[13px] font-bold text-red-500 w-full focus:outline-none [&::-webkit-inner-spin-button]:appearance-none"
-                                            placeholder="Pts"
-                                        />
-                                        <button
-                                            onClick={() => onUpdateSellMaxSLPts(parseFloat(tempSellMaxSLPts) || 0)}
-                                            className={cn("text-[9px] font-bold px-2 py-1 rounded transition-colors", parseFloat(tempSellMaxSLPts) !== sellMaxSLPts ? "bg-red-600 text-white" : "bg-white/10 text-white/30")}
-                                        >
-                                            SET
-                                        </button>
-                                    </div>
-                                    <p className="text-[9px] text-white/30 leading-tight">Global sell stop loss.</p>
-                                </div>
-
-                                {/* 8. Trailing SL */}
-                                <div className="bg-white/5 border border-white/5 rounded p-2 flex flex-col justify-between hover:border-amber-500/30 transition-colors group">
-                                    <label className="text-[9px] text-white/40 uppercase font-black tracking-widest group-hover:text-amber-400 transition-colors">8. Trailing SL</label>
-                                    <button
-                                        onClick={() => onUpdateSellTrailing(!sellTrailing)}
-                                        className={cn(
-                                            "mt-auto w-full py-2 rounded text-[10px] font-black uppercase tracking-widest transition-all shadow-md active:scale-95",
-                                            sellTrailing ? "bg-amber-500 text-black shadow-amber-500/20" : "bg-white/5 text-white/30 border border-white/10"
-                                        )}
-                                    >
-                                        {sellTrailing ? 'ACTIVE' : 'OFF'}
-                                    </button>
-                                </div>
                             </div>
                         </div>
                     </motion.div>
