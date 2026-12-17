@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import crypto from 'crypto';
 import { accountsFromEnv, checkCredentials, readCookie, sessionCookie, clearedSessionCookie, SESSION_COOKIE } from './auth.js';
 import { createHubLink, attachFeedClient } from './zerodhaFeed.js';
+import { createContractsStore } from './contracts.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -14,7 +15,8 @@ app.set('trust proxy', 1); // Railway terminates TLS in front of us
 app.use(express.json());
 
 const PORT = process.env.PORT || 8080;
-const MEGATRADER_API = process.env.MEGATRADER_API_URL || 'http://192.168.6.164:16006';
+// Megatrader order routing is off: the autobot paper-trades in the browser.
+// const MEGATRADER_API = process.env.MEGATRADER_API_URL || 'http://192.168.6.164:16006';
 
 // Live prices come from Zerodha through the funnel ws-hub (server-to-server /internal path).
 const HUB_WS_URL = process.env.HUB_WS_URL || 'wss://ws-hub-production-115e.up.railway.app/internal';
@@ -80,7 +82,26 @@ app.post('/api/validate-session', (req, res) => {
   return res.json({ ok: false });
 });
 
-// --- Megatrader API proxy ---
+// --- Live option contracts (strikes, expiries, lot sizes) from Kite's public dumps ---
+const contractsStore = createContractsStore();
+app.get('/api/contracts', async (req, res) => {
+  if (!userForRequest(req)) return res.status(401).json({ error: 'Sign in first.' });
+  try {
+    const snap = await contractsStore.get();
+    res.set('Cache-Control', 'private, max-age=300');
+    res.type('application/json');
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      res.set('Content-Encoding', 'gzip');
+      return res.send(snap.gzip);
+    }
+    return res.send(snap.json);
+  } catch (err) {
+    return res.status(502).json({ error: 'kite_error', message: err.message });
+  }
+});
+
+// --- Megatrader API proxy: off. Orders are paper-traded, and the broker host is not reachable from Railway. ---
+/*
 app.all('/megatrader-api/*', async (req, res) => {
   if (!userForRequest(req)) return res.status(401).json({ Error: 'Sign in first.' });
   const targetPath = req.originalUrl.replace(/^\/megatrader-api/, '');
@@ -128,6 +149,7 @@ app.all('/megatrader-api/*', async (req, res) => {
     clearTimeout(timeoutId);
   }
 });
+*/
 
 // --- Serve static files ---
 // Main app
@@ -176,7 +198,8 @@ server.listen(PORT, async () => {
   console.log(`[Server] Running on port ${PORT}`);
   console.log(`[Server] Price feed: Zerodha via ${HUB_WS_URL}`);
   console.log(`[Server] Logins: ${accounts.map((a) => a.username).join(', ') || 'none'}`);
-  console.log(`[Server] Megatrader API: ${MEGATRADER_API}`);
+  console.log('[Server] Orders: paper trading (Megatrader off)');
+  contractsStore.get().catch(() => {}); // warm the contracts cache
   try {
     const res = await fetch('https://api.ipify.org?format=text');
     const ip = await res.text();

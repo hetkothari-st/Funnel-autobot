@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { megaTraderAPI } from '../utils/megaTraderAPI';
+// Orders are paper-traded. Live routing (megaTraderAPI) is off: the broker host is unreachable.
+// import { megaTraderAPI } from '../utils/megaTraderAPI';
+import { paperBroker } from '../utils/paperBroker';
+import { lotSizeFor } from '../utils/lotSizes';
 
 /**
  * useAutomationEngine - Runs the automated order execution loop.
@@ -122,23 +125,16 @@ export const useAutomationEngine = ({
                                 const priceCooldownKey = `${item.id}_${side}_p${priceVal}`;
                                 if (Date.now() - (priceLevels.current[priceCooldownKey] || 0) < 40000) return;
 
-                                // CORE TRIGGER CONDITION: Meets single threshold
-                                const tokenThreshold = item.autoOrderThreshold || autoOrderThreshold;
+                                // CORE TRIGGER CONDITION: the Order Config threshold applies to every contract.
+                                // (Strikes synced from the Funnel also carry that panel's own threshold,
+                                // 90000 by default; it must not override what the user set here.)
+                                const tokenThreshold = Number(autoOrderThreshold) || 0;
 
-                                if (observedQty >= tokenThreshold) {
-                                    let lotBase = 65; // Default Nifty
-                                    if (item.index === 'SENSEX' || item.index === 'BSX') lotBase = 20;
-                                    if (item.index === 'BANKNIFTY') lotBase = 15;
-                                    if (item.index === 'FINNIFTY') lotBase = 40;
-
-                                    // Compute execution qty up front — needed for the short-sell guard below.
-                                    let actualExecutionQty;
-                                    if (item.autoOrderExecutionQty) {
-                                        actualExecutionQty = Number(item.autoOrderExecutionQty);
-                                    } else {
-                                        // autoOrderSlicePercentage is now a direct lot size value
-                                        actualExecutionQty = Number(item.slicePercentage || autoOrderSlicePercentage || 65);
-                                    }
+                                if (tokenThreshold > 0 && observedQty >= tokenThreshold) {
+                                    // Order qty = lots from Order Config x this contract's lot size
+                                    // (e.g. 10 lots of SENSEX at 20 = 200). Computed up front for the short-sell guard.
+                                    const lots = Math.max(1, Math.floor(Number(autoOrderSlicePercentage) || 1));
+                                    const actualExecutionQty = lots * lotSizeFor(item);
 
                                     // --- POSITION CHECKS ---
                                     const ePosKey = (item.monitorId !== null && item.monitorId !== undefined)
@@ -192,14 +188,14 @@ export const useAutomationEngine = ({
                                         monitorId: item.monitorId
                                     };
 
-                                    const result = await megaTraderAPI.triggerOrder(details);
+                                    const result = await paperBroker.triggerOrder(details);
                                     if (onLogEventRef.current) {
                                         const finalStatus = result && result.Error === null
                                             ? (crossHardLimit ? '1 LAC EXEC' : 'INSTANT EXEC')
                                             : 'FAILED';
                                         const errorMsg = result && result.Error ? ` | Error: ${result.Error}` : '';
                                         onLogEventRef.current(
-                                            `Order ${finalStatus === 'FAILED' ? 'FAILED' : 'Executed'} for ${item.index} ${item.strike} ${item.type} | Qty: ${actualExecutionQty}@${executionPrice}${errorMsg}`,
+                                            `Paper order ${finalStatus === 'FAILED' ? 'FAILED' : 'filled'} for ${item.index} ${item.strike} ${item.type} | Qty: ${actualExecutionQty}@${executionPrice}${errorMsg}`,
                                             finalStatus === 'FAILED' ? 'error' : 'success',
                                             {
                                                 token: `${item.index} ${item.strike} ${item.type}`,

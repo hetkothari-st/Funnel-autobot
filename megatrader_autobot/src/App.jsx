@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useMarketData } from './hooks/useMarketData';
 import { useAutomationEngine } from './engine/useAutomationEngine';
-import { megaTraderAPI } from './utils/megaTraderAPI';
+// Paper trading only. Live Megatrader routing is off (its host is unreachable from Railway).
+// import { megaTraderAPI } from './utils/megaTraderAPI';
+import { paperBroker } from './utils/paperBroker';
+import { loadLotSizes, isBseIndex } from './utils/lotSizes';
 import contractsData from './contracts_nsefo.json';
 import { Activity, Settings2, Play, Square, Plus, Trash2, Cpu, Zap, ChevronDown, Check, Search, RefreshCw, Wifi, Layers, Database } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -220,7 +223,6 @@ const TokenCard = React.memo(({ token, onRemove, onUpdateType, onUpdateStrike, o
 
 // --- Order Book / History Component ---
 // --- Order Book / History Component ---
-const TERMINAL_STATUSES = new Set(['Executed', 'ERejected', 'Cancelled', 'Failed']);
 
 const ExchangeStatusBadge = ({ exStatus }) => {
   if (!exStatus || exStatus === 'checking') {
@@ -509,19 +511,9 @@ function App() {
         if (Array.isArray(tokens)) {
           setMonitoredTokens(tokens);
           setActiveMonitorId(incomingMonitorId);
-
-          // Auto-apply settings from the first token of the CORRECT monitor
-          if (incomingMonitorId !== 'global' && tokens.length > 0) {
-            const first = tokens.find(t => t.monitorId === incomingMonitorId);
-            if (first) {
-              setAppliedSettings(prev => ({
-                ...prev,
-                threshold: first.autoOrderThreshold ?? prev.threshold,
-                slicePercent: first.slicePercentage ?? prev.slicePercent,
-                orderSide: first.orderSide === 'sell' ? 'sell' : first.orderSide === 'buy' ? 'buy' : prev.orderSide
-              }));
-            }
-          }
+          // Order Config here is the only source of threshold, lots and side. The
+          // synced strikes also carry the Funnel panel's own settings (threshold
+          // 90000 by default); those used to overwrite Order Config on every sync.
         }
       }
     };
@@ -537,7 +529,7 @@ function App() {
     const saved = localStorage.getItem('autobot_orders');
     return saved ? JSON.parse(saved) : [];
   });
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const isLoggingIn = false; // paper trading: no broker login to wait for
   const [positions, setPositions] = useState(() => {
     const saved = localStorage.getItem('autobot_positions');
     return saved ? JSON.parse(saved) : {};
@@ -551,11 +543,23 @@ function App() {
   const [stagedOrderSide, setStagedOrderSide] = useState('buy'); // 'buy' | 'sell' — direction of every auto order
 
   // --- Applied Settings (Source of truth for engine) ---
-  const [appliedSettings, setAppliedSettings] = useState({
-    threshold: 15000,
-    slicePercent: 10,
-    orderSide: 'buy'
+  const [appliedSettings, setAppliedSettings] = useState(() => {
+    const defaults = { threshold: 15000, slicePercent: 10, orderSide: 'buy' };
+    try {
+      const saved = JSON.parse(localStorage.getItem('autobot_applied_settings') || 'null');
+      return saved ? { ...defaults, ...saved } : defaults;
+    } catch {
+      return defaults;
+    }
   });
+
+  useEffect(() => {
+    localStorage.setItem('autobot_applied_settings', JSON.stringify(appliedSettings));
+  }, [appliedSettings]);
+
+  useEffect(() => {
+    loadLotSizes();
+  }, []);
 
   const isSettingsDirty = useMemo(() => {
     return stagedThreshold !== appliedSettings.threshold ||
@@ -623,7 +627,7 @@ function App() {
     const validTokens = monitoredTokens.filter(item => item.tkn);
     if (validTokens.length > 0) {
       const tokensToSub = validTokens.map(item => ({
-        Xchg: item.index === 'SENSEX' ? 'BSEFO' : 'NSEFO',
+        Xchg: isBseIndex(item.index) ? 'BSEFO' : 'NSEFO',
         Tkn: item.tkn,
         Symbol: item.symbol
       }));
@@ -731,41 +735,7 @@ function App() {
     }
   }, []);
 
-  // --- Exchange Order Status Polling ---
-  // Every 3 seconds, poll the status API for any order that has an intOrdNo
-  // and hasn't reached a terminal status (Executed / ERejected / Cancelled) yet.
-  useEffect(() => {
-    const interval = setInterval(async () => {
-      setExecutedOrders(prev => {
-        // Poll all orders that have an intOrdNo and haven't reached a terminal status
-        const pending = prev.filter(o => o.intOrdNo != null && !TERMINAL_STATUSES.has(o.exStatus));
-        if (pending.length === 0) return prev;
-
-        // Fire all status checks in parallel, then merge results
-        Promise.all(
-          pending.map(o =>
-            megaTraderAPI.getOrderStatus(o.intOrdNo)
-              .then(data => ({
-                id: o.id,
-                // API returns a plain string like "Executed", OR an object with a Status field
-                status: typeof data === 'string' ? data : (data?.Status || data?.status || null)
-              }))
-              .catch(() => ({ id: o.id, status: null }))
-          )
-        ).then(results => {
-          const updates = new Map(results.filter(r => r.status).map(r => [r.id, r.status]));
-          if (updates.size === 0) return;
-          setExecutedOrders(curr =>
-            curr.map(o => updates.has(o.id) ? { ...o, exStatus: updates.get(o.id) } : o)
-          );
-        });
-
-        return prev; // Return unmodified while async runs
-      });
-    }, 2000);  // 2s interval — fast enough to catch EPending → Executed transitions
-
-    return () => clearInterval(interval);
-  }, []);
+  // Exchange order-status polling is off: paper orders are final ('Executed') when placed.
 
   useAutomationEngine({
     isAutomationEnabled,
@@ -831,9 +801,9 @@ function App() {
       monitorId: tokenObj.monitorId
     };
 
-    const result = await megaTraderAPI.triggerOrder(details);
+    const result = await paperBroker.triggerOrder(details);
     if (result && result.Error === null) {
-      addLogEvent(`Square off order placed for ${tokenObj.symbol}`, "success",
+      addLogEvent(`Paper square off filled for ${tokenObj.symbol}`, "success",
         {
           token: tokenObj.symbol || `${tokenObj.index} ${tokenObj.strike} ${tokenObj.type}`,
           side: side.toUpperCase(),
@@ -959,35 +929,10 @@ function App() {
     addLogEvent("Automation parameters updated and applied.", "info");
   };
 
-  const testConnection = async () => {
-    addLogEvent("Testing API Connection...", "info");
-    const success = await megaTraderAPI.login();
-    if (success) {
-      addLogEvent("API Connection Successful! Found UniqueID: " + megaTraderAPI.uniqueId, "success");
-    } else {
-      addLogEvent("API Connection Failed. Please check MegaTrader settings.", "error");
-    }
-  };
-
   const toggleEngine = async () => {
     if (!isAutomationEnabled) {
-      // Start engine immediately — don't block on login
       setIsAutomationEnabled(true);
-      addLogEvent("Engine Started. Connecting to API...", "success");
-
-      // Attempt login in background (non-blocking)
-      setIsLoggingIn(true);
-      megaTraderAPI.login().then(success => {
-        setIsLoggingIn(false);
-        if (success) {
-          addLogEvent("API Connected. UniqueID: " + megaTraderAPI.uniqueId, "success");
-        } else {
-          addLogEvent("API login failed — orders may not place until connection is restored. Engine is still running.", "error");
-        }
-      }).catch(() => {
-        setIsLoggingIn(false);
-        addLogEvent("API connection error — engine still running, will retry on first order.", "error");
-      });
+      addLogEvent(`Engine started (paper trading). ${appliedSettings.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ ${appliedSettings.threshold}, ${appliedSettings.slicePercent} lots${allowNonZeroDecimals ? '' : ', whole-rupee prices only (Strict .00)'}.`, "success");
     } else {
       setIsAutomationEnabled(false);
       addLogEvent("Engine Stopped.", "info");
@@ -1012,6 +957,11 @@ function App() {
           <h1 className="text-lg font-bold tracking-tight text-white/95">
             Autobot <span className="text-blue-500 font-black">Engine</span>
           </h1>
+          <span
+            title="Orders fill instantly at the trigger price and stay in this browser. Nothing is sent to an exchange."
+            className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-amber-500/10 text-amber-400 border border-amber-500/30">
+            Paper trading
+          </span>
         </div>
 
         <div className="flex items-center gap-6">
@@ -1094,9 +1044,10 @@ function App() {
                   className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-white focus:border-blue-500/50 outline-none transition-all" />
               </div>
               <div className="space-y-0.5">
-                <label className="text-[9px] uppercase font-black text-cyan-400/80 tracking-widest">Lot Size</label>
-                <input type="number" value={stagedSlicePercent} onChange={e => setStagedSlicePercent(Number(e.target.value))}
-                  className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-cyan-400 focus:border-cyan-500/50 outline-none transition-all" placeholder="65" />
+                <label className="text-[9px] uppercase font-black text-cyan-400/80 tracking-widest">Lots</label>
+                <input type="number" min="1" step="1" value={stagedSlicePercent} onChange={e => setStagedSlicePercent(Number(e.target.value))}
+                  className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-cyan-400 focus:border-cyan-500/50 outline-none transition-all" placeholder="1" />
+                <p className="text-[9px] text-white/30 leading-tight">Order qty = lots × the contract's lot size (10 lots of SENSEX = 200).</p>
               </div>
               <div className="space-y-0.5">
                 <label className="text-[9px] uppercase font-black text-white/50 tracking-widest">Order Side</label>
