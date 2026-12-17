@@ -6,7 +6,7 @@ import { useAutomationEngine } from './engine/useAutomationEngine';
 import { paperBroker } from './utils/paperBroker';
 import { loadLotSizes, isBseIndex } from './utils/lotSizes';
 import contractsData from './contracts_nsefo.json';
-import { Activity, Settings2, Play, Square, Plus, Trash2, Cpu, Zap, ChevronDown, Check, Search, RefreshCw, Wifi, Layers, Database } from 'lucide-react';
+import { Activity, Settings2, Play, Square, Plus, Trash2, Cpu, Zap, ChevronDown, Check, Search, RefreshCw, Wifi, Layers, Database, TrendingUp } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 // eslint-disable-next-line no-unused-vars
@@ -171,7 +171,6 @@ const TokenCard = React.memo(({ token, onRemove, onUpdateType, onUpdateStrike, o
         {isGlobalView && (
           <div className="flex flex-col items-end mr-1 bg-black/40 px-1.5 py-0.5 rounded border border-white/5">
             <span className="text-[8px] font-black uppercase text-blue-400 tracking-tighter">Monitor {token.monitorId}</span>
-            <span className="text-[8.5px] font-mono text-white/60 font-medium">Thr:{token.autoOrderThreshold} | Qty:{token.autoOrderExecutionQty}</span>
           </div>
         )}
 
@@ -447,6 +446,88 @@ const VerticalResizeHandle = ({ onDrag }) => {
   );
 };
 
+// --- P&L panel ---
+// Realized P&L is booked on each position as fills reduce it; open quantity is
+// marked to the last traded price (same LTP the Open Positions table shows).
+const rupees = (v) => {
+  const n = Math.round((Number(v) || 0) * 100) / 100;
+  const s = Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${n > 0 ? '+' : n < 0 ? '−' : ''}₹${s}`;
+};
+const pnlTone = (v) => (v > 0.004 ? 'text-emerald-400' : v < -0.004 ? 'text-rose-400' : 'text-white/50');
+
+const markPrice = (pos, depthData) => {
+  const tkn = pos.tkn || String(pos._key).split('_')[0];
+  const depth = depthData[tkn] || depthData[Number(tkn)];
+  return Number(depth?.LP || depth?.depths?.[0]?.BP || pos.avgPrice) || 0;
+};
+
+const PnlPanel = ({ positions, depthData }) => {
+  const rows = positions
+    .map((pos) => {
+      const realized = Number(pos.realized) || 0;
+      const unrealized = pos.qty !== 0 ? (markPrice(pos, depthData) - pos.avgPrice) * pos.qty : 0;
+      return { ...pos, realized, unrealized, total: realized + unrealized };
+    })
+    .filter((r) => r.qty !== 0 || r.realized !== 0 || (r.closes || 0) > 0)
+    .sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+
+  const realized = rows.reduce((s, r) => s + r.realized, 0);
+  const unrealized = rows.reduce((s, r) => s + r.unrealized, 0);
+  const total = realized + unrealized;
+  const closes = rows.reduce((s, r) => s + (r.closes || 0), 0);
+  const wins = rows.reduce((s, r) => s + (r.wins || 0), 0);
+
+  return (
+    <div className="flex-1 min-h-0 glass-card rounded-xl flex flex-col border border-white/10 bg-black/40 shadow-2xl overflow-hidden">
+      <div className="p-2 border-b border-white/10 bg-white/[0.03] flex items-center gap-2">
+        <TrendingUp size={14} className="text-emerald-400" />
+        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/90">Paper P&amp;L</h2>
+      </div>
+      <div className="p-2 space-y-2 border-b border-white/5">
+        <div>
+          <div className="text-[9px] uppercase font-black text-white/40 tracking-widest">Total</div>
+          <div className={cn('text-xl font-mono font-black tabular-nums', pnlTone(total))}>{rupees(total)}</div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <div className="text-[9px] uppercase font-black text-white/40 tracking-widest">Booked</div>
+            <div className={cn('text-xs font-mono font-black tabular-nums', pnlTone(realized))}>{rupees(realized)}</div>
+          </div>
+          <div>
+            <div className="text-[9px] uppercase font-black text-white/40 tracking-widest">Open (at LTP)</div>
+            <div className={cn('text-xs font-mono font-black tabular-nums', pnlTone(unrealized))}>{rupees(unrealized)}</div>
+          </div>
+          <div>
+            <div className="text-[9px] uppercase font-black text-white/40 tracking-widest">Exits</div>
+            <div className="text-xs font-mono font-black text-white/80 tabular-nums">{closes}</div>
+          </div>
+          <div>
+            <div className="text-[9px] uppercase font-black text-white/40 tracking-widest">Winning exits</div>
+            <div className="text-xs font-mono font-black text-white/80 tabular-nums">{closes ? `${wins} (${Math.round((wins / closes) * 100)}%)` : '—'}</div>
+          </div>
+        </div>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+        {rows.length === 0 ? (
+          <p className="p-3 text-[10px] text-white/30 leading-snug">No paper trades yet. Start the engine; fills and their P&amp;L show here.</p>
+        ) : rows.map((r) => (
+          <div key={r._key} className="px-2 py-1.5 flex items-center justify-between gap-2 border-b border-white/[0.03]">
+            <div className="min-w-0">
+              <div className="text-[10px] font-black text-white/80 truncate">{r.symbol}</div>
+              <div className="text-[9px] font-mono text-white/30">
+                {r.qty !== 0 ? `${r.qty} open @ ${Number(r.avgPrice).toFixed(2)}` : 'flat'}
+              </div>
+            </div>
+            <div className={cn('text-[11px] font-mono font-black tabular-nums whitespace-nowrap', pnlTone(r.total))}>{rupees(r.total)}</div>
+          </div>
+        ))}
+      </div>
+      <p className="px-2 py-1 text-[9px] text-white/25 border-t border-white/5">Clear in Open Positions resets these figures.</p>
+    </div>
+  );
+};
+
 function App() {
   // --- Global State ---
   const [globalIndex, setGlobalIndex] = useState('NIFTY');
@@ -680,6 +761,14 @@ function App() {
             const isEntry = (current.qty === 0) || (current.qty > 0 && isBuy) || (current.qty < 0 && !isBuy);
             const isFlip = (current.qty > 0 && newQty < 0) || (current.qty < 0 && newQty > 0);
 
+            // Book P&L on the part of the position this fill closes.
+            let closedQty = 0;
+            let realizedDelta = 0;
+            if (!isEntry) {
+              closedQty = Math.min(Math.abs(current.qty), parsed.qty);
+              realizedDelta = closedQty * (parsed.price - current.avgPrice) * Math.sign(current.qty);
+            }
+
             if (current.qty === 0 || isFlip) {
               newAvg = parsed.price;
             } else if (isEntry) {
@@ -697,6 +786,9 @@ function App() {
                 symbol: parsed.token,
                 type: parsed.token.split(' ')[2] || current.type,
                 maxPnlPts: isFlip ? 0 : (current.maxPnlPts || 0),
+                realized: parseFloat(((current.realized || 0) + realizedDelta).toFixed(2)),
+                closes: (current.closes || 0) + (closedQty > 0 ? 1 : 0),
+                wins: (current.wins || 0) + (realizedDelta > 0 ? 1 : 0),
                 tkn: parsed.tkn,
                 monitorId
               }
@@ -1088,10 +1180,11 @@ function App() {
             </div>
           </div>
 
-          {/* Blank space (20%) */}
-          <div className="flex-1 opacity-5 flex items-center justify-center grayscale">
-            <Cpu size={48} className="text-white" />
-          </div>
+          {/* Window 2: Paper P&L */}
+          <PnlPanel
+            positions={filterByActiveMonitor(Object.entries(positions).map(([k, v]) => ({ ...v, _key: k })))}
+            depthData={depthData}
+          />
 
 
         </motion.div>
