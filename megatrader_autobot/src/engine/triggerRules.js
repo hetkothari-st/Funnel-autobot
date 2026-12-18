@@ -28,3 +28,15 @@ export function findTriggerLevels(depth, { side, threshold, strictWholeRupee, no
     });
     return out;
 }
+
+// Order Config side: 'buy', 'sell', or 'both' (watch buyer and seller queues together).
+export function normalizeOrderSide(value) {
+    return value === 'sell' || value === 'both' ? value : 'buy';
+}
+
+export function sidesFor(orderSide) {
+    const side = normalizeOrderSide(orderSide);
+    return side === 'both' ? ['buy', 'sell'] : [side];
+}
+
+export const ORDER_SIDE_LABEL = { buy: 'Buy', sell: 'Sell', both: 'Buy & Sell' };

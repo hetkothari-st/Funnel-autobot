@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 // import { megaTraderAPI } from '../utils/megaTraderAPI';
 import { paperBroker } from '../utils/paperBroker';
 import { lotSizeFor } from '../utils/lotSizes';
-import { findTriggerLevels } from './triggerRules';
+import { findTriggerLevels, sidesFor } from './triggerRules';
 
 /**
  * useAutomationEngine - Runs the automated order execution loop.
@@ -93,9 +93,9 @@ export const useAutomationEngine = ({
                 if (pktTime <= lastTime) return;
                 lastProcessedTimes.current[item.id] = pktTime;
 
-                // One direction for all contracts, chosen with the Buy/Sell switch in Order Config.
-                // Buy fires on a large buyer queue (bids), Sell on a large seller queue (asks).
-                const side = currentOrderSide === 'sell' ? 'sell' : 'buy';
+                // Direction(s) for all contracts, chosen in Order Config: Buy fires on a large
+                // buyer queue (bids), Sell on a large seller queue (asks), Both watches each.
+                sidesFor(currentOrderSide).forEach(side => {
                 // The Order Config threshold applies to every contract. (Strikes synced from the
                 // Funnel carry their own per-monitor copy; it must not override what is applied here.)
                 const tokenThreshold = Number(autoOrderThreshold) || 0;
@@ -218,6 +218,7 @@ export const useAutomationEngine = ({
                         })();
                     });
                 }
+                });
             });
         }, 100);
 

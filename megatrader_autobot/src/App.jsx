@@ -11,6 +11,10 @@ import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 // eslint-disable-next-line no-unused-vars
 import { motion, AnimatePresence } from 'framer-motion';
+import { Pane, PaneStack, DragHandle, WindowsMenu } from './layout/Pane';
+import { usePaneLayout } from './layout/usePaneLayout';
+import { visibleColumns, resizeBetween } from './layout/paneLayout';
+import { normalizeOrderSide, ORDER_SIDE_LABEL } from './engine/triggerRules';
 
 function cn(...inputs) {
   return twMerge(clsx(inputs));
@@ -241,28 +245,8 @@ const ExchangeStatusBadge = ({ exStatus }) => {
   );
 };
 
-const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRemoveOne }) => {
-  return (
-    <motion.div
-      initial={{ x: 30, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      transition={{ duration: 0.5, delay: 0.2 }}
-      className="glass-card rounded-2xl flex flex-col h-full shadow-2xl overflow-hidden"
-    >
-      {/* Executed Orders Section - Top Half */}
-      <div className="flex-[5] flex flex-col min-h-0 border-b border-white/[0.05]">
-        <div className="p-2 bg-white/[0.01] sticky top-0 z-20 backdrop-blur-xl flex items-center justify-between border-b border-white/[0.05]">
-          <div className="flex items-center gap-2">
-            <Activity size={18} className="text-emerald-400" />
-            <h2 className="text-xs font-black uppercase tracking-widest text-white/90">Executed History ({executedOrders.length})</h2>
-          </div>
-          <button
-            onClick={onClearAll}
-            className="text-[9px] font-black text-rose-400/60 hover:text-rose-400 uppercase tracking-widest transition-colors flex items-center gap-1 px-2 py-1 rounded-md hover:bg-rose-500/10"
-          >
-            <Trash2 size={10} /> Clear
-          </button>
-        </div>
+// Executed History and Pending Orders are separate windows; these are their contents.
+const ExecutedTable = React.memo(({ executedOrders }) => (
         <div className="flex-1 overflow-auto custom-scrollbar bg-black/10">
           <table className="w-full text-left font-sans">
             <thead className="sticky top-0 bg-[#0f1115] border-b border-white/5 text-[9px] font-black text-white/20 uppercase tracking-widest z-10">
@@ -304,16 +288,9 @@ const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRem
             </tbody>
           </table>
         </div>
-      </div>
+));
 
-      {/* Pending Orders Section - Bottom Half */}
-      <div className="flex-[5] flex flex-col min-h-0 bg-black/20">
-        <div className="p-2 bg-white/[0.01] sticky top-0 z-20 backdrop-blur-xl border-b border-white/[0.05]">
-          <div className="flex items-center gap-2">
-            <Cpu size={18} className="text-amber-400" />
-            <h2 className="text-xs font-black uppercase tracking-widest text-white/90">Pending Orders ({pendingOrders.length})</h2>
-          </div>
-        </div>
+const PendingTable = React.memo(({ pendingOrders }) => (
         <div className="flex-1 overflow-auto custom-scrollbar">
           <table className="w-full text-left font-sans">
             <tbody className="divide-y divide-white/[0.01]">
@@ -342,120 +319,7 @@ const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRem
             </tbody>
           </table>
         </div>
-      </div>
-    </motion.div>
-  );
-});
-// ---  Resizable Column Layout Utilities ---
-const MIN_COL_PCT = 12; // minimum width each column can shrink to (%)
-
-const ResizeHandle = ({ onDrag }) => {
-  const dragging = useRef(false);
-  const startX = useRef(0);
-  const [active, setActive] = useState(false);
-
-  const onMouseDown = (e) => {
-    e.preventDefault();
-    dragging.current = true;
-    startX.current = e.clientX;
-    setActive(true);
-    document.body.style.cursor = 'col-resize';
-    document.body.style.userSelect = 'none';
-
-    const onMouseMove = (e) => {
-      if (!dragging.current) return;
-      const dx = e.clientX - startX.current;
-      startX.current = e.clientX;
-      onDrag(dx);
-    };
-
-    const onMouseUp = () => {
-      dragging.current = false;
-      setActive(false);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    const onKeyDown = (e) => { if (e.key === 'Escape') onMouseUp(); };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    document.addEventListener('keydown', onKeyDown, { once: true });
-  };
-
-  return (
-    <div
-      onMouseDown={onMouseDown}
-      className={cn(
-        "flex-shrink-0 w-3 flex items-center justify-center cursor-col-resize group relative z-10",
-        "select-none"
-      )}
-    >
-      <div className={cn(
-        "w-0.5 h-full rounded-full transition-all duration-150",
-        active
-          ? "bg-cyan-400/70 shadow-[0_0_8px_rgba(34,211,238,0.5)]"
-          : "bg-white/[0.06] group-hover:bg-cyan-400/40 group-hover:shadow-[0_0_6px_rgba(34,211,238,0.3)]"
-      )} />
-    </div>
-  );
-};
-
-const VerticalResizeHandle = ({ onDrag }) => {
-  const dragging = useRef(false);
-  const startY = useRef(0);
-  const [active, setActive] = useState(false);
-
-  const onMouseDown = (e) => {
-    e.preventDefault();
-    dragging.current = true;
-    startY.current = e.clientY;
-    setActive(true);
-    document.body.style.cursor = 'row-resize';
-    document.body.style.userSelect = 'none';
-
-    const onMouseMove = (e) => {
-      if (!dragging.current) return;
-      const dy = e.clientY - startY.current;
-      startY.current = e.clientY;
-      onDrag(dy);
-    };
-
-    const onMouseUp = () => {
-      dragging.current = false;
-      setActive(false);
-      document.body.style.cursor = '';
-      document.body.style.userSelect = '';
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    const onKeyDown = (e) => { if (e.key === 'Escape') onMouseUp(); };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-    document.addEventListener('keydown', onKeyDown, { once: true });
-  };
-
-  return (
-    <div
-      onMouseDown={onMouseDown}
-      className={cn(
-        "flex-shrink-0 h-3 flex items-center justify-center cursor-row-resize group relative z-10",
-        "select-none w-full"
-      )}
-    >
-      <div className={cn(
-        "h-0.5 w-full rounded-full transition-all duration-150",
-        active
-          ? "bg-cyan-400/70 shadow-[0_0_8px_rgba(34,211,238,0.5)]"
-          : "bg-white/[0.06] group-hover:bg-cyan-400/40 group-hover:shadow-[0_0_6px_rgba(34,211,238,0.3)]"
-      )} />
-    </div>
-  );
-};
+));
 
 // --- P&L panel ---
 // Realized P&L is booked on each position as fills reduce it; open quantity is
@@ -490,11 +354,7 @@ const PnlPanel = ({ positions, depthData }) => {
   const wins = rows.reduce((s, r) => s + (r.wins || 0), 0);
 
   return (
-    <div className="flex-1 min-h-0 glass-card rounded-xl flex flex-col border border-white/10 bg-black/40 shadow-2xl overflow-hidden">
-      <div className="p-2 border-b border-white/10 bg-white/[0.03] flex items-center gap-2">
-        <TrendingUp size={14} className="text-emerald-400" />
-        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/90">Paper P&amp;L</h2>
-      </div>
+    <>
       <div className="p-2 space-y-2 border-b border-white/5">
         <div>
           <div className="text-[9px] uppercase font-black text-white/40 tracking-widest">Total</div>
@@ -535,7 +395,7 @@ const PnlPanel = ({ positions, depthData }) => {
         ))}
       </div>
       <p className="px-2 py-1 text-[9px] text-white/25 border-t border-white/5">Clear in Open Positions resets these figures.</p>
-    </div>
+    </>
   );
 };
 
@@ -544,33 +404,16 @@ function App() {
   const [globalIndex, setGlobalIndex] = useState('NIFTY');
   const [globalExpiry, setGlobalExpiry] = useState('');
 
-  // --- Column widths (%) ---
+  // --- Window layout: column widths, window heights, hidden and collapsed windows ---
   const containerRef = useRef(null);
-  const [colWidths, setColWidths] = useState([15, 55, 30]); // [left, mid, right]
-  const [contractsHeightPct, setContractsHeightPct] = useState(30); // smaller contracts, larger positions depth
+  const [layout, setLayout] = usePaneLayout();
+  const shownColumns = visibleColumns(layout);
 
-  const makeHandleDrag = (leftIdx, rightIdx) => (dx) => {
-    if (!containerRef.current) return;
-    const totalPx = containerRef.current.getBoundingClientRect().width;
-    const dPct = (dx / totalPx) * 100;
-    setColWidths(prev => {
-      const next = [...prev];
-      const newLeft = Math.max(MIN_COL_PCT, Math.min(prev[leftIdx] + dPct, 100 - MIN_COL_PCT * (prev.length - leftIdx)));
-      const actualDelta = newLeft - prev[leftIdx];
-      const newRight = Math.max(MIN_COL_PCT, prev[rightIdx] - actualDelta);
-      next[leftIdx] = newLeft;
-      next[rightIdx] = newRight;
-      return next;
-    });
-  };
-
-  const makeVerticalDrag = (dy) => {
-    if (!containerRef.current) return;
-    const totalPx = containerRef.current.getBoundingClientRect().height;
-    const dPct = (dy / totalPx) * 100;
-    setContractsHeightPct(prev => {
-      const newVal = Math.max(15, Math.min(prev + dPct, 80));
-      return newVal;
+  const dragColumns = (a, b) => (dx) => {
+    const width = containerRef.current?.getBoundingClientRect().width || 1;
+    setLayout(l => {
+      const total = visibleColumns(l).reduce((sum, c) => sum + l.columns[c.id], 0);
+      return resizeBetween(l, a, b, (dx / width) * total, 'columns', 10);
     });
   };
 
@@ -632,14 +475,14 @@ function App() {
   const [allowNonZeroDecimals, setAllowNonZeroDecimals] = useState(false);
   const [stagedThreshold, setStagedThreshold] = useState(15000);
   const [stagedSlicePercent, setStagedSlicePercent] = useState(10);
-  const [stagedOrderSide, setStagedOrderSide] = useState('buy'); // 'buy' | 'sell' — direction of every auto order
+  const [stagedOrderSide, setStagedOrderSide] = useState('buy'); // 'buy' | 'sell' | 'both' — direction(s) of every auto order
 
   // --- Applied Settings (Source of truth for engine) ---
   const [appliedSettings, setAppliedSettings] = useState(() => {
     const defaults = { threshold: 15000, slicePercent: 10, orderSide: 'buy' };
     try {
       const saved = JSON.parse(localStorage.getItem('autobot_applied_settings') || 'null');
-      return saved ? { ...defaults, ...saved } : defaults;
+      return saved ? { ...defaults, ...saved, orderSide: normalizeOrderSide(saved.orderSide) } : defaults;
     } catch {
       return defaults;
     }
@@ -971,7 +814,6 @@ function App() {
   const clearOrderHistory = () => setExecutedOrders([]);
   const clearLogs = () => setLogs([]);
   const clearPositions = () => setPositions({});
-  const removeOneOrder = (id) => setExecutedOrders(prev => prev.filter(o => o.id !== id));
   const updateTokenSide = (id, newSide) => setMonitoredTokens(prev => prev.map(t => t.id === id ? { ...t, side: newSide } : t));
 
   const updateTokenType = (id, newType) => {
@@ -1039,7 +881,7 @@ function App() {
       addLogEvent("Lots must be at least 1. Order Config not applied.", "error");
       return null;
     }
-    const nextSettings = { threshold, slicePercent, orderSide: stagedOrderSide === 'sell' ? 'sell' : 'buy' };
+    const nextSettings = { threshold, slicePercent, orderSide: normalizeOrderSide(stagedOrderSide) };
     setAppliedSettings(nextSettings);
 
     // Keep the Funnel's "1. Signal" threshold on every monitor equal to this one.
@@ -1049,7 +891,7 @@ function App() {
       settings: { autoOrderThreshold: nextSettings.threshold }
     }, '*');
 
-    addLogEvent(`Order Config applied: ${nextSettings.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ ${nextSettings.threshold}, ${nextSettings.slicePercent} lots.`, "info");
+    addLogEvent(`Order Config applied: ${ORDER_SIDE_LABEL[nextSettings.orderSide]} when queue ≥ ${nextSettings.threshold}, ${nextSettings.slicePercent} lots.`, "info");
     return nextSettings;
   };
 
@@ -1059,111 +901,20 @@ function App() {
       const s = isSettingsDirty ? applySettings() : appliedSettings;
       if (!s) return;
       setIsAutomationEnabled(true);
-      addLogEvent(`Engine started (paper trading). ${s.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ ${s.threshold}, ${s.slicePercent} lots${allowNonZeroDecimals ? '' : ', whole-rupee prices only (Strict .00)'}.`, "success");
+      addLogEvent(`Engine started (paper trading). ${ORDER_SIDE_LABEL[normalizeOrderSide(s.orderSide)]} when queue ≥ ${s.threshold}, ${s.slicePercent} lots${allowNonZeroDecimals ? '' : ', whole-rupee prices only (Strict .00)'}.`, "success");
     } else {
       setIsAutomationEnabled(false);
       addLogEvent("Engine Stopped.", "info");
     }
   };
 
-  return (
-    <div className="h-screen flex flex-col pt-12 px-2 md:px-4 pb-4 gap-4 w-full max-w-[2560px] mx-auto overflow-hidden">
-
-      {/* Top Navbar */}
-      <motion.nav
-        initial={{ y: -50, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.5, ease: 'easeOut' }}
-        className="fixed top-0 left-0 right-0 h-10 bg-[#0a0c10]/80 backdrop-blur-xl z-50 px-4 md:px-6 flex items-center justify-between border-b border-white/[0.05]"
-      >
-        <div className="flex items-center gap-4">
-          <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center border border-blue-500/20 shadow-[0_0_20px_rgba(59,130,246,0.15)] relative overflow-hidden group">
-            <div className="absolute inset-0 bg-blue-400/20 mix-blend-overlay opacity-0 group-hover:opacity-100 transition-opacity"></div>
-            <Cpu size={18} className="text-blue-400 relative z-10" />
-          </div>
-          <h1 className="text-lg font-bold tracking-tight text-white/95">
-            Autobot <span className="text-blue-500 font-black">Engine</span>
-          </h1>
-          <span
-            title="Orders fill instantly at the trigger price and stay in this browser. Nothing is sent to an exchange."
-            className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-amber-500/10 text-amber-400 border border-amber-500/30">
-            Paper trading
-          </span>
-        </div>
-
-        <div className="flex items-center gap-6">
-          <div className="max-sm:hidden flex items-center gap-2 text-[11px] font-mono font-bold tracking-widest">
-            <span className="text-white/40 uppercase">Feed:</span>
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-black/40 border border-white/5">
-              <div className={cn(
-                "w-1.5 h-1.5 rounded-full",
-                status === 'connected' ? "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]"
-                  : "bg-red-500 animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.5)]"
-              )} />
-              <span className={status === 'connected' ? 'text-emerald-400' : 'text-red-400'}>
-                {status.toUpperCase()}
-              </span>
-            </div>
-          </div>
-
-          <button
-            onClick={() => setAllowNonZeroDecimals(prev => !prev)}
-            title={allowNonZeroDecimals ? "All prices allowed — click to restrict to .00 only" : "Only .00 prices — click to allow all prices"}
-            className={cn(
-              "flex items-center gap-2 px-4 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-widest transition-all duration-300 border",
-              allowNonZeroDecimals
-                ? "bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20"
-                : "bg-white/5 text-white/40 border-white/10 hover:bg-white/10 hover:text-white/60"
-            )}
-          >
-            {allowNonZeroDecimals ? "All Prices" : "Strict .00"}
-          </button>
-
-          <button
-            onClick={toggleEngine}
-            disabled={isLoggingIn}
-            className={cn(
-              "flex items-center gap-2 px-4 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-widest transition-all duration-300 relative overflow-hidden group",
-              isLoggingIn ? "bg-white/5 text-white/40 cursor-not-allowed border border-white/10" :
-                isAutomationEnabled
-                  ? "bg-red-500/10 text-red-500 border border-red-500/30 hover:bg-red-500/20 hover:border-red-500/50 shadow-[0_0_20px_rgba(239,68,68,0.1)] hover:shadow-[0_0_30px_rgba(239,68,68,0.2)]"
-                  : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20 hover:border-emerald-500/50 shadow-[0_0_20px_rgba(16,185,129,0.1)] hover:shadow-[0_0_30px_rgba(16,185,129,0.2)]"
-            )}
-          >
-            {/* Gloss light effect */}
-            <div className="absolute top-0 inset-x-0 h-px bg-white/20" />
-
-            {isLoggingIn ? (
-              <span className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin relative z-10" />
-            ) : isAutomationEnabled ? (
-              <Square size={14} className="fill-current relative z-10" />
-            ) : (
-              <Play size={14} className="fill-current relative z-10" />
-            )}
-            <span className="relative z-10">{isLoggingIn ? 'Connecting...' : isAutomationEnabled ? 'Stop Engine' : 'Start Engine'}</span>
-          </button>
-        </div>
-      </motion.nav>
-
-      {/* Main Flex Content - resizable columns */}
-      <div ref={containerRef} className="flex flex-row flex-1 min-h-0 pt-4 gap-0">
-
-        {/* Left Sidebar - Settings */}
-        <motion.div
-          initial={{ x: -30, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }}
-          transition={{ duration: 0.5, delay: 0.1 }}
-          style={{ width: `${colWidths[0]}%` }}
-          className="flex flex-col gap-4 h-full min-h-0 flex-shrink-0 overflow-hidden"
-        >
-          {/* Window 1: Order Config */}
-          <div className="h-[45%] glass-card rounded-xl flex flex-col border border-white/10 bg-black/40 shadow-2xl overflow-hidden">
-            <div className="p-2 border-b border-white/10 bg-white/[0.03]">
-              <div className="flex items-center gap-2">
-                <Settings2 size={14} className="text-blue-400" />
-                <h2 className="text-[10px] font-black uppercase tracking-widest text-white/90">Order Config</h2>
-              </div>
-            </div>
+  // Each window's title bar extras and contents, by window id (see layout/paneLayout.js).
+  const renderPane = (id) => {
+    const common = { id, layout, setLayout };
+    switch (id) {
+      case 'config':
+        return (
+          <Pane {...common} icon={Settings2}>
             <div className="flex-1 p-2 space-y-2 overflow-y-auto custom-scrollbar">
               <div className="space-y-0.5">
                 <label className="text-[9px] uppercase font-black text-blue-400/80 tracking-widest">Threshold</label>
@@ -1183,10 +934,11 @@ function App() {
               </div>
               <div className="space-y-0.5">
                 <label className="text-[9px] uppercase font-black text-white/50 tracking-widest">Order Side</label>
-                <div className="grid grid-cols-2 gap-1 p-0.5 bg-black/60 border border-white/10 rounded-lg" role="radiogroup" aria-label="Order side">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] gap-1 p-0.5 bg-black/60 border border-white/10 rounded-lg" role="radiogroup" aria-label="Order side">
                   {[
                     { value: 'buy', label: 'Buy', on: 'bg-emerald-500/90 text-white' },
                     { value: 'sell', label: 'Sell', on: 'bg-rose-500/90 text-white' },
+                    { value: 'both', label: 'Both', on: 'bg-blue-500/90 text-white' },
                   ].map(opt => (
                     <button key={opt.value} type="button" role="radio" aria-checked={stagedOrderSide === opt.value}
                       onClick={() => setStagedOrderSide(opt.value)}
@@ -1199,9 +951,11 @@ function App() {
                   ))}
                 </div>
                 <p className="text-[9px] text-white/30 leading-tight">
-                  {stagedOrderSide === 'buy'
-                    ? 'Buys when buyers queued at a price reach the threshold, 10 paise above it.'
-                    : 'Sells held quantity when sellers queued at a price reach the threshold, 10 paise below it.'}
+                  {stagedOrderSide === 'both'
+                    ? 'Buys when buyers queued at a price reach the threshold, 10 paise above it, and sells held quantity when sellers queued reach it, 10 paise below.'
+                    : stagedOrderSide === 'sell'
+                      ? 'Sells held quantity when sellers queued at a price reach the threshold, 10 paise below it.'
+                      : 'Buys when buyers queued at a price reach the threshold, 10 paise above it.'}
                 </p>
               </div>
 
@@ -1217,44 +971,24 @@ function App() {
                   Apply Config
                 </button>
                 <p className={cn("mt-1 text-[9px] leading-tight", isSettingsDirty ? "text-amber-400" : "text-white/40")}>
-                  {isSettingsDirty ? 'Not applied yet. ' : ''}In force: {appliedSettings.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ {Number(appliedSettings.threshold).toLocaleString('en-IN')}, {appliedSettings.slicePercent} lots.
+                  {isSettingsDirty ? 'Not applied yet. ' : ''}In force: {ORDER_SIDE_LABEL[normalizeOrderSide(appliedSettings.orderSide)]} when queue ≥ {Number(appliedSettings.threshold).toLocaleString('en-IN')}, {appliedSettings.slicePercent} lots.
                 </p>
               </div>
             </div>
-          </div>
-
-          {/* Window 2: Paper P&L */}
-          <PnlPanel
-            positions={filterByActiveMonitor(Object.entries(positions).map(([k, v]) => ({ ...v, _key: k })))}
-            depthData={depthData}
-          />
-
-
-        </motion.div>
-
-        {/* Resize handle: left | mid */}
-        <ResizeHandle onDrag={makeHandleDrag(0, 1)} />
-
-        {/* Center Area - Tokens, Positions & Logs */}
-        <motion.div
-          initial={{ y: 30, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          style={{ width: `${colWidths[1]}%` }}
-          className="flex flex-col gap-0 h-full min-h-0 flex-shrink-0 overflow-hidden"
-        >
-
-          {/* Window: Automated Contracts (Top) */}
-          <div
-            style={{ height: `${contractsHeightPct}%` }}
-            className="glass-card rounded-xl flex flex-col shadow-xl min-h-[100px] border border-white/10 bg-black/20 mb-2"
-          >
-            <div className="px-3 py-1.5 border-b border-white/[0.05] bg-white/[0.01] flex flex-wrap gap-2 items-center justify-between sticky top-0 z-10 backdrop-blur-md">
-              <div className="flex items-center gap-2">
-                <Activity size={14} className="text-blue-400" />
-                <h2 className="text-[10px] font-black uppercase tracking-widest text-white/90">Automated Contracts</h2>
-              </div>
-
+          </Pane>
+        );
+      case 'pnl':
+        return (
+          <Pane {...common} icon={TrendingUp} iconClass="text-emerald-400">
+            <PnlPanel
+              positions={filterByActiveMonitor(Object.entries(positions).map(([k, v]) => ({ ...v, _key: k })))}
+              depthData={depthData}
+            />
+          </Pane>
+        );
+      case 'contracts':
+        return (
+          <Pane {...common} icon={Activity} actions={(
               <div className="flex items-center gap-2">
                 <select value={globalIndex} onChange={e => setGlobalIndex(e.target.value)}
                   className="bg-[#0f1115] border border-white/10 rounded-md px-2 py-1 text-[10px] font-bold focus:border-blue-500 focus:outline-none hover:border-white/20 transition-colors text-white/80 shadow-inner outline-none">
@@ -1274,8 +1008,7 @@ function App() {
                   <Plus size={12} /> Add Target
                 </button>
               </div>
-            </div>
-
+          )}>
             <div className="p-2 bg-transparent flex-1 overflow-y-auto w-full custom-scrollbar">
               {monitoredTokens.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-white/30 py-10">
@@ -1309,23 +1042,16 @@ function App() {
                 </AnimatePresence>
               )}
             </div>
-          </div>
-
-          <VerticalResizeHandle onDrag={makeVerticalDrag} />
-
-          {/* Market Positions Tiles Section */}
-          <div className="glass-card rounded-xl flex flex-col shadow-xl min-h-[100px] border border-white/10 bg-black/30 mb-2">
-            <div className="px-3 py-1.5 border-b border-white/10 bg-white/[0.03] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Layers size={14} className="text-amber-400" />
-                <span className="text-[10px] font-black uppercase tracking-widest text-white/80">Outstanding positions</span>
-              </div>
+          </Pane>
+        );
+      case 'depth':
+        return (
+          <Pane {...common} icon={Layers} iconClass="text-amber-400" actions={(
               <div className="text-[8px] font-black px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded border border-amber-500/20 uppercase tracking-tighter">
                 {Object.values(positions).filter(p => p.qty !== 0 && (activeMonitorId === 'global' || p.monitorId === activeMonitorId)).length} Live
               </div>
-            </div>
-
-            <div className="p-2 overflow-y-auto custom-scrollbar">
+          )}>
+            <div className="flex-1 min-h-0 p-2 overflow-y-auto custom-scrollbar">
               <div className="flex flex-wrap gap-2 items-center justify-center">
                 {Object.entries(positions).filter(([, p]) => p.qty !== 0 && (activeMonitorId === 'global' || p.monitorId === activeMonitorId)).map(([posKey, pos], idx) => {
                   const actualTkn = pos.tkn || posKey.split('_')[0];
@@ -1401,17 +1127,11 @@ function App() {
                 )}
               </div>
             </div>
-          </div>
-
-          <VerticalResizeHandle onDrag={makeVerticalDrag} />
-
-          {/* Outstanding Positions Section */}
-          <div className="glass-card rounded-xl flex flex-col shadow-xl min-h-[140px] border border-white/10 bg-black/40 mb-2 overflow-hidden">
-            <div className="px-3 py-1.5 border-b border-white/10 bg-white/[0.03] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Database size={14} className="text-blue-400" />
-                <span className="text-[10px] font-black uppercase tracking-widest text-white/80">Open Positions</span>
-              </div>
+          </Pane>
+        );
+      case 'positions':
+        return (
+          <Pane {...common} icon={Database} actions={(
               <div className="flex items-center gap-2">
                 <button
                   onClick={clearPositions}
@@ -1426,8 +1146,7 @@ function App() {
                   <Square size={10} fill="currentColor" /> Square All Off
                 </button>
               </div>
-            </div>
-
+          )}>
             <div className="flex-1 overflow-auto custom-scrollbar">
               <table className="w-full text-left font-sans">
                 <thead className="sticky top-0 bg-[#0f1115] border-b border-white/5 text-[9px] font-black text-white/20 uppercase tracking-widest z-10">
@@ -1486,30 +1205,18 @@ function App() {
                 </tbody>
               </table>
             </div>
-          </div>
-
-          <VerticalResizeHandle onDrag={makeVerticalDrag} />
-
-          {/* Execution Logs Table */}
-          <motion.div
-            initial={{ y: 30, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.5, delay: 0.3 }}
-            className="glass-card flex-1 rounded-xl flex flex-col min-h-[150px] shadow-2xl relative overflow-hidden"
-          >
-            <div className="px-3 py-1.5 border-b border-white/[0.05] bg-white/[0.01] sticky top-0 z-20 backdrop-blur-md flex items-center justify-between">
-              <h2 className="text-[10px] font-black uppercase tracking-widest text-emerald-400 flex items-center gap-2">
-                <Activity size={14} />
-                Engine Output Logs (Live)
-              </h2>
+          </Pane>
+        );
+      case 'logs':
+        return (
+          <Pane {...common} icon={Activity} iconClass="text-emerald-400" title="Engine Output Logs (Live)" actions={(
               <button
                 onClick={clearLogs}
                 className="text-[9px] font-black text-rose-400/60 hover:text-rose-400 uppercase tracking-widest transition-colors flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-rose-500/10"
               >
                 <Trash2 size={10} /> Clear
               </button>
-            </div>
-
+          )}>
             <div className="flex-1 overflow-auto bg-black/30 custom-scrollbar">
               <table className="w-full text-left whitespace-nowrap">
                 <thead className="sticky top-0 bg-[#0f1115] text-[9px] font-black uppercase text-white/30 z-10 border-b border-white/5">
@@ -1569,28 +1276,144 @@ function App() {
                 </tbody>
               </table>
             </div>
-          </motion.div>
-        </motion.div>
+          </Pane>
+        );
+      case 'executed': {
+        const rows = filterByActiveMonitor(executedOrders);
+        return (
+          <Pane {...common} icon={Activity} iconClass="text-emerald-400" title={`Executed History (${rows.length})`} actions={(
+            <button
+              onClick={clearOrderHistory}
+              className="text-[9px] font-black text-rose-400/60 hover:text-rose-400 uppercase tracking-widest transition-colors flex items-center gap-1 px-2 py-1 rounded-md hover:bg-rose-500/10"
+            >
+              <Trash2 size={10} /> Clear
+            </button>
+          )}>
+            <ExecutedTable executedOrders={rows} />
+          </Pane>
+        );
+      }
+      case 'pending': {
+        const rows = filterByActiveMonitor(pendingOrders);
+        return (
+          <Pane {...common} icon={Cpu} iconClass="text-amber-400" title={`Pending Orders (${rows.length})`}>
+            <PendingTable pendingOrders={rows} />
+          </Pane>
+        );
+      }
+      default:
+        return null;
+    }
+  };
 
-        {/* Resize handle: mid | right */}
-        < ResizeHandle onDrag={makeHandleDrag(1, 2)} />
+  return (
+    <div className="h-screen flex flex-col pt-12 px-2 md:px-4 pb-4 gap-4 w-full max-w-[2560px] mx-auto overflow-hidden">
 
-        {/* Right Sidebar - Order Book */}
-        < div
-          style={{ width: `${colWidths[2]}%` }
-          }
-          className="h-full min-h-[300px] flex-shrink-0 overflow-hidden"
-        >
-          <OrderBook
-            pendingOrders={filterByActiveMonitor(pendingOrders)}
-            executedOrders={filterByActiveMonitor(executedOrders)}
-            onClearAll={clearOrderHistory}
-            onRemoveOne={removeOneOrder}
-          />
-        </div >
+      {/* Top Navbar */}
+      <motion.nav
+        initial={{ y: -50, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.5, ease: 'easeOut' }}
+        className="fixed top-0 left-0 right-0 h-10 bg-[#0a0c10]/80 backdrop-blur-xl z-50 px-4 md:px-6 flex items-center justify-between border-b border-white/[0.05]"
+      >
+        <div className="flex items-center gap-4">
+          <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center border border-blue-500/20 shadow-[0_0_20px_rgba(59,130,246,0.15)] relative overflow-hidden group">
+            <div className="absolute inset-0 bg-blue-400/20 mix-blend-overlay opacity-0 group-hover:opacity-100 transition-opacity"></div>
+            <Cpu size={18} className="text-blue-400 relative z-10" />
+          </div>
+          <h1 className="text-lg font-bold tracking-tight text-white/95">
+            Autobot <span className="text-blue-500 font-black">Engine</span>
+          </h1>
+          <span
+            title="Orders fill instantly at the trigger price and stay in this browser. Nothing is sent to an exchange."
+            className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-amber-500/10 text-amber-400 border border-amber-500/30">
+            Paper trading
+          </span>
+        </div>
 
-      </div >
-    </div >
+        <div className="flex items-center gap-6">
+          <div className="max-sm:hidden flex items-center gap-2 text-[11px] font-mono font-bold tracking-widest">
+            <span className="text-white/40 uppercase">Feed:</span>
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-black/40 border border-white/5">
+              <div className={cn(
+                "w-1.5 h-1.5 rounded-full",
+                status === 'connected' ? "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]"
+                  : "bg-red-500 animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.5)]"
+              )} />
+              <span className={status === 'connected' ? 'text-emerald-400' : 'text-red-400'}>
+                {status.toUpperCase()}
+              </span>
+            </div>
+          </div>
+
+          <WindowsMenu layout={layout} setLayout={setLayout} />
+
+          <button
+            onClick={() => setAllowNonZeroDecimals(prev => !prev)}
+            title={allowNonZeroDecimals ? "All prices allowed — click to restrict to .00 only" : "Only .00 prices — click to allow all prices"}
+            className={cn(
+              "flex items-center gap-2 px-4 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-widest transition-all duration-300 border",
+              allowNonZeroDecimals
+                ? "bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20"
+                : "bg-white/5 text-white/40 border-white/10 hover:bg-white/10 hover:text-white/60"
+            )}
+          >
+            {allowNonZeroDecimals ? "All Prices" : "Strict .00"}
+          </button>
+
+          <button
+            onClick={toggleEngine}
+            disabled={isLoggingIn}
+            className={cn(
+              "flex items-center gap-2 px-4 py-1.5 rounded-lg font-black text-[10px] uppercase tracking-widest transition-all duration-300 relative overflow-hidden group",
+              isLoggingIn ? "bg-white/5 text-white/40 cursor-not-allowed border border-white/10" :
+                isAutomationEnabled
+                  ? "bg-red-500/10 text-red-500 border border-red-500/30 hover:bg-red-500/20 hover:border-red-500/50 shadow-[0_0_20px_rgba(239,68,68,0.1)] hover:shadow-[0_0_30px_rgba(239,68,68,0.2)]"
+                  : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20 hover:border-emerald-500/50 shadow-[0_0_20px_rgba(16,185,129,0.1)] hover:shadow-[0_0_30px_rgba(16,185,129,0.2)]"
+            )}
+          >
+            {/* Gloss light effect */}
+            <div className="absolute top-0 inset-x-0 h-px bg-white/20" />
+
+            {isLoggingIn ? (
+              <span className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin relative z-10" />
+            ) : isAutomationEnabled ? (
+              <Square size={14} className="fill-current relative z-10" />
+            ) : (
+              <Play size={14} className="fill-current relative z-10" />
+            )}
+            <span className="relative z-10">{isLoggingIn ? 'Connecting...' : isAutomationEnabled ? 'Stop Engine' : 'Start Engine'}</span>
+          </button>
+        </div>
+      </motion.nav>
+
+      {/* Columns of windows. Each window can be resized, collapsed or hidden; Windows brings hidden ones back. */}
+      <div ref={containerRef} className="flex flex-row flex-1 min-h-0 pt-2 gap-0">
+        {shownColumns.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-white/50">
+            <p className="text-sm font-bold">All windows are hidden.</p>
+            <button type="button" onClick={() => setLayout(l => ({ ...l, hidden: {} }))}
+              className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-black uppercase tracking-widest hover:bg-blue-500">
+              Show all windows
+            </button>
+          </div>
+        ) : shownColumns.map((col, i) => {
+          // A column with every window collapsed shrinks to a strip of title bars.
+          const allCollapsed = (c) => c.panes.every(id => layout.collapsed[id]);
+          const prev = shownColumns[i - 1];
+          return (
+          <React.Fragment key={col.id}>
+            {i > 0 && (allCollapsed(prev) || allCollapsed(col)
+              ? <div className="w-2 flex-shrink-0" />
+              : <DragHandle axis="x" onDrag={dragColumns(prev.id, col.id)} label="Resize columns" />)}
+            <div style={{ flex: allCollapsed(col) ? '0 0 220px' : `${layout.columns[col.id]} 1 0px` }} className="h-full min-h-0 min-w-0 overflow-hidden">
+              <PaneStack paneIds={col.panes} layout={layout} setLayout={setLayout} renderPane={renderPane} />
+            </div>
+          </React.Fragment>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
