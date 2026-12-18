@@ -11,6 +11,9 @@ function cn(...inputs) {
 }
 
 // Helper to play tiered alert sounds
+// The Autobot's applied Order Config (same origin, so the Funnel can read and seed it).
+const SHARED_SETTINGS_KEY = 'autobot_applied_settings';
+
 const playAlertSound = (qty) => {
     try {
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -137,9 +140,28 @@ const MonitorDashboard = ({
         return saved ? JSON.parse(saved) : false;
     });
     const [autoOrderThreshold, setAutoOrderThreshold] = useState(() => {
+        // One threshold for the Funnel and the Autobot: start from the one the Autobot applies.
+        try {
+            const shared = JSON.parse(localStorage.getItem(SHARED_SETTINGS_KEY) || 'null');
+            if (shared && Number(shared.threshold) > 0) return Number(shared.threshold);
+        } catch { /* fall through */ }
         const saved = localStorage.getItem(`mt_auto_order_threshold_${id}`);
         return saved ? JSON.parse(saved) : 90000;
     });
+
+    // "1. Signal" set here: the same value becomes the Autobot's Order Config threshold
+    // and the threshold of every other monitor.
+    const applySignalThreshold = useCallback((value) => {
+        const threshold = Math.floor(Number(value));
+        if (!Number.isFinite(threshold) || threshold < 1) return;
+        setAutoOrderThreshold(threshold);
+        try {
+            const shared = JSON.parse(localStorage.getItem(SHARED_SETTINGS_KEY) || 'null') || { slicePercent: 10, orderSide: 'buy' };
+            localStorage.setItem(SHARED_SETTINGS_KEY, JSON.stringify({ ...shared, threshold }));
+        } catch { /* storage unavailable: the message below still reaches an open Autobot */ }
+        document.getElementById('autobot-iframe')?.contentWindow?.postMessage({ type: 'SET_ORDER_THRESHOLD', threshold }, '*');
+        window.postMessage({ type: 'UPDATE_MONITOR_SETTINGS', monitorId: '*', settings: { autoOrderThreshold: threshold } }, window.location.origin);
+    }, []);
     const [isAutomationEnabled, setIsAutomationEnabled] = useState(() => {
         const saved = localStorage.getItem(`mt_is_automation_enabled_${id}`);
         return saved ? JSON.parse(saved) : false;
@@ -227,7 +249,7 @@ const MonitorDashboard = ({
     useEffect(() => {
         const handleSettingsUpdate = (event) => {
             const { type, monitorId, settings } = event.data;
-            if (type === 'UPDATE_MONITOR_SETTINGS' && monitorId === id) {
+            if (type === 'UPDATE_MONITOR_SETTINGS' && (monitorId === id || monitorId === '*')) {
                 if (settings.autoOrderThreshold !== undefined) setAutoOrderThreshold(settings.autoOrderThreshold);
                 if (settings.slicePercentage !== undefined) setSlicePercentage(settings.slicePercentage);
                 if (settings.triggerPriceValue !== undefined) setTriggerPriceValue(settings.triggerPriceValue);
@@ -569,7 +591,7 @@ const MonitorDashboard = ({
                     isSidebarVisible={isSidebarVisible}
                     depthData={depthData}
                     autoOrderThreshold={autoOrderThreshold}
-                    onUpdateThreshold={setAutoOrderThreshold}
+                    onUpdateThreshold={applySignalThreshold}
                     isAutomationEnabled={isAutomationEnabled}
                     onToggleAutomation={setIsAutomationEnabled}
                     autoOrderExecutionQty={autoOrderExecutionQty}

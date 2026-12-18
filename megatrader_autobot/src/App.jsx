@@ -272,12 +272,13 @@ const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRem
                 <th className="py-2 px-4 text-center w-[60px]">Side</th>
                 <th className="py-2 px-4 text-right w-[70px]">Qty</th>
                 <th className="py-2 px-4 text-right w-[80px]">Price</th>
+                <th className="py-2 px-4 text-right w-[90px]" title="Queued quantity that fired the order, and the threshold in force">Queue</th>
                 <th className="py-2 px-4 pr-6 text-center w-[100px]">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.01]">
               {executedOrders.length === 0 ? (
-                <tr><td colSpan="6" className="py-10 text-center text-white/10 text-[10px] uppercase font-bold">No history</td></tr>
+                <tr><td colSpan="7" className="py-10 text-center text-white/10 text-[10px] uppercase font-bold">No history</td></tr>
               ) : (
                 executedOrders.map((order) => (
                   <tr key={order.id} className="group hover:bg-white/[0.02] transition-colors">
@@ -288,6 +289,14 @@ const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRem
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-sm font-black text-yellow-500">{order.qty}</td>
                     <td className="py-2 px-3 text-right font-mono text-sm font-black text-white/80">{Number.isFinite(Number(order.price)) && Number(order.price) > 0 ? Number(order.price).toFixed(2) : '—'}</td>
+                    <td className="py-2 px-3 text-right font-mono leading-tight" title={order.observedQty ? `Level ${order.queueLevel ?? '?'} queue ${order.observedQty} vs threshold ${order.threshold}` : 'Not recorded for this order'}>
+                      {order.observedQty ? (
+                        <>
+                          <div className="text-[11px] font-black text-white/80">{Number(order.observedQty).toLocaleString('en-IN')}</div>
+                          <div className="text-[8px] text-white/30">≥ {Number(order.threshold).toLocaleString('en-IN')}</div>
+                        </>
+                      ) : <span className="text-white/20">—</span>}
+                    </td>
                     <td className="py-2 px-3 pr-4 text-center"><ExchangeStatusBadge exStatus={order.exStatus} /></td>
                   </tr>
                 ))
@@ -640,6 +649,19 @@ function App() {
     localStorage.setItem('autobot_applied_settings', JSON.stringify(appliedSettings));
   }, [appliedSettings]);
 
+  // The Funnel's "1. Signal" threshold was set: it is the same setting as Order Config's threshold.
+  useEffect(() => {
+    const onThreshold = (event) => {
+      if (event.data?.type !== 'SET_ORDER_THRESHOLD') return;
+      const threshold = Math.floor(Number(event.data.threshold));
+      if (Number.isFinite(threshold) && threshold > 0) {
+        setAppliedSettings(prev => (prev.threshold === threshold ? prev : { ...prev, threshold }));
+      }
+    };
+    window.addEventListener('message', onThreshold);
+    return () => window.removeEventListener('message', onThreshold);
+  }, []);
+
   useEffect(() => {
     loadLotSizes();
   }, []);
@@ -743,6 +765,9 @@ function App() {
           status: parsed.status,
           intOrdNo: parsed.intOrdNo || null,
           exStatus: 'Executed',
+          observedQty: parsed.observedQty,
+          threshold: parsed.threshold,
+          queueLevel: parsed.queueLevel,
           monitorId
         }, ...prev].slice(0, 100));
 
@@ -810,6 +835,9 @@ function App() {
           status: parsed.status,
           intOrdNo: parsed.intOrdNo || null,
           exStatus: 'Failed',
+          observedQty: parsed.observedQty,
+          threshold: parsed.threshold,
+          queueLevel: parsed.queueLevel,
           monitorId
         }, ...prev].slice(0, 100));
       } else {
@@ -999,34 +1027,39 @@ function App() {
     setStagedOrderSide(appliedSettings.orderSide);
   }, [appliedSettings]);
 
+  // Returns the settings now in force, or null when the staged values are invalid.
   const applySettings = () => {
-    const nextSettings = {
-      threshold: stagedThreshold,
-      slicePercent: stagedSlicePercent,
-      orderSide: stagedOrderSide
-    };
+    const threshold = Math.floor(Number(stagedThreshold));
+    const slicePercent = Math.floor(Number(stagedSlicePercent));
+    if (!Number.isFinite(threshold) || threshold < 1) {
+      addLogEvent("Threshold must be at least 1. Order Config not applied.", "error");
+      return null;
+    }
+    if (!Number.isFinite(slicePercent) || slicePercent < 1) {
+      addLogEvent("Lots must be at least 1. Order Config not applied.", "error");
+      return null;
+    }
+    const nextSettings = { threshold, slicePercent, orderSide: stagedOrderSide === 'sell' ? 'sell' : 'buy' };
     setAppliedSettings(nextSettings);
 
-    // BIDIRECTIONAL SYNC: Tell parent (Funnel) to update these settings for the active monitor
-    if (activeMonitorId !== null && activeMonitorId !== 'global') {
-      window.parent.postMessage({
-        type: 'UPDATE_MONITOR_SETTINGS',
-        monitorId: activeMonitorId,
-        settings: {
-          autoOrderThreshold: nextSettings.threshold,
-          slicePercentage: nextSettings.slicePercent,
-          orderSide: nextSettings.orderSide
-        }
-      }, '*');
-    }
+    // Keep the Funnel's "1. Signal" threshold on every monitor equal to this one.
+    window.parent.postMessage({
+      type: 'UPDATE_MONITOR_SETTINGS',
+      monitorId: '*',
+      settings: { autoOrderThreshold: nextSettings.threshold }
+    }, '*');
 
-    addLogEvent("Automation parameters updated and applied.", "info");
+    addLogEvent(`Order Config applied: ${nextSettings.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ ${nextSettings.threshold}, ${nextSettings.slicePercent} lots.`, "info");
+    return nextSettings;
   };
 
   const toggleEngine = async () => {
     if (!isAutomationEnabled) {
+      // Starting the engine applies edits left in Order Config, so it never runs on old values.
+      const s = isSettingsDirty ? applySettings() : appliedSettings;
+      if (!s) return;
       setIsAutomationEnabled(true);
-      addLogEvent(`Engine started (paper trading). ${appliedSettings.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ ${appliedSettings.threshold}, ${appliedSettings.slicePercent} lots${allowNonZeroDecimals ? '' : ', whole-rupee prices only (Strict .00)'}.`, "success");
+      addLogEvent(`Engine started (paper trading). ${s.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ ${s.threshold}, ${s.slicePercent} lots${allowNonZeroDecimals ? '' : ', whole-rupee prices only (Strict .00)'}.`, "success");
     } else {
       setIsAutomationEnabled(false);
       addLogEvent("Engine Stopped.", "info");
@@ -1134,8 +1167,13 @@ function App() {
             <div className="flex-1 p-2 space-y-2 overflow-y-auto custom-scrollbar">
               <div className="space-y-0.5">
                 <label className="text-[9px] uppercase font-black text-blue-400/80 tracking-widest">Threshold</label>
-                <input type="number" value={stagedThreshold} onChange={e => setStagedThreshold(Number(e.target.value))}
-                  className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs font-mono text-white focus:border-blue-500/50 outline-none transition-all" />
+                <input type="number" min="1" step="1" value={stagedThreshold} onChange={e => setStagedThreshold(Number(e.target.value))}
+                  aria-describedby="threshold-readout"
+                  className="w-full bg-black/60 border border-white/10 rounded-lg px-1.5 py-1 text-[11px] font-mono text-white focus:border-blue-500/50 outline-none transition-all [&::-webkit-inner-spin-button]:appearance-none" />
+                {/* Narrow columns clip the box; this line always shows the whole number. */}
+                <p id="threshold-readout" className="text-[10px] font-mono font-bold text-blue-300/80 leading-tight break-all">
+                  {Number(stagedThreshold || 0).toLocaleString('en-IN')} queued
+                </p>
               </div>
               <div className="space-y-0.5">
                 <label className="text-[9px] uppercase font-black text-cyan-400/80 tracking-widest">Lots</label>
@@ -1178,6 +1216,9 @@ function App() {
                   <RefreshCw size={14} className={cn(isSettingsDirty && "animate-spin-slow")} />
                   Apply Config
                 </button>
+                <p className={cn("mt-1 text-[9px] leading-tight", isSettingsDirty ? "text-amber-400" : "text-white/40")}>
+                  {isSettingsDirty ? 'Not applied yet. ' : ''}In force: {appliedSettings.orderSide === 'sell' ? 'Sell' : 'Buy'} when queue ≥ {Number(appliedSettings.threshold).toLocaleString('en-IN')}, {appliedSettings.slicePercent} lots.
+                </p>
               </div>
             </div>
           </div>

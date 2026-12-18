@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 // import { megaTraderAPI } from '../utils/megaTraderAPI';
 import { paperBroker } from '../utils/paperBroker';
 import { lotSizeFor } from '../utils/lotSizes';
+import { findTriggerLevels } from './triggerRules';
 
 /**
  * useAutomationEngine - Runs the automated order execution loop.
@@ -94,43 +95,39 @@ export const useAutomationEngine = ({
 
                 // One direction for all contracts, chosen with the Buy/Sell switch in Order Config.
                 // Buy fires on a large buyer queue (bids), Sell on a large seller queue (asks).
-                const sides = [currentOrderSide === 'sell' ? 'sell' : 'buy'];
+                const side = currentOrderSide === 'sell' ? 'sell' : 'buy';
+                // The Order Config threshold applies to every contract. (Strikes synced from the
+                // Funnel carry their own per-monitor copy; it must not override what is applied here.)
+                const tokenThreshold = Number(autoOrderThreshold) || 0;
+                const hits = findTriggerLevels(depth, {
+                    side,
+                    threshold: tokenThreshold,
+                    strictWholeRupee: !currentAllowNonZeroDecimals,
+                    now: Date.now(),
+                });
 
-                sides.forEach(side => {
-                    const internalSide = side === 'buy' ? 'bid' : 'ask';
-                    const depths = depth.depths || [];
-                    const qualifyingDepths = depths.filter(d => (internalSide === 'bid' ? d.BQ : d.SQ) > 0);
-
-                    qualifyingDepths.forEach(matchingDepth => {
+                {
+                    hits.forEach(hit => {
                         (async () => {
                             try {
-                                const observedQty = Number(internalSide === 'bid' ? matchingDepth.BQ : matchingDepth.SQ);
-                                const price = internalSide === 'bid' ? matchingDepth.BP : matchingDepth.SP;
-                                const priceVal = parseFloat(price);
+                                const observedQty = hit.observedQty;
+                                const priceVal = hit.price;
                                 const now = Date.now();
-
-                                // Strict .00 mode: skip prices with non-zero decimal part
-                                if (!currentAllowNonZeroDecimals && Math.round(priceVal * 100) % 100 !== 0) return;
+                                // Belt and braces: never fire below the applied threshold.
+                                if (!(tokenThreshold > 0 && observedQty >= tokenThreshold)) return;
 
                                 const autoLevelKey = `${item.id}_${side}_auto`;
                                 if (!priceLevels.current[autoLevelKey]) {
                                     priceLevels.current[autoLevelKey] = { lastOrderTime: 0 };
                                 }
                                 const autoState = priceLevels.current[autoLevelKey];
-                                const autoTimeDiff = Date.now() - autoState.lastOrderTime;
-
-                                if (autoTimeDiff <= 5000) return;
+                                if (Date.now() - autoState.lastOrderTime <= 5000) return;
 
                                 // 40s per-price cooldown — prevent duplicate orders at same price level
                                 const priceCooldownKey = `${item.id}_${side}_p${priceVal}`;
                                 if (Date.now() - (priceLevels.current[priceCooldownKey] || 0) < 40000) return;
 
-                                // CORE TRIGGER CONDITION: the Order Config threshold applies to every contract.
-                                // (Strikes synced from the Funnel also carry that panel's own threshold,
-                                // 90000 by default; it must not override what the user set here.)
-                                const tokenThreshold = Number(autoOrderThreshold) || 0;
-
-                                if (tokenThreshold > 0 && observedQty >= tokenThreshold) {
+                                {
                                     // Order qty = lots from Order Config x this contract's lot size
                                     // (e.g. 10 lots of SENSEX at 20 = 200). Computed up front for the short-sell guard.
                                     const lots = Math.max(1, Math.floor(Number(autoOrderSlicePercentage) || 1));
@@ -176,7 +173,7 @@ export const useAutomationEngine = ({
                                     if (side === 'sell') {
                                         pendingSellQty.current[ePosKey] = (pendingSellQty.current[ePosKey] || 0) + actualExecutionQty;
                                     }
-                                    console.log(`[Autobot] Firing | Observed:${observedQty} >= Threshold:${tokenThreshold} | Qty:${actualExecutionQty} Price:${executionPrice}`);
+                                    console.log(`[Autobot] Firing | L${hit.level} queue ${observedQty} >= threshold ${tokenThreshold} | Qty:${actualExecutionQty} Price:${executionPrice}`);
 
                                     const details = {
                                         index: item.index, strike: item.strike, type: item.type,
@@ -195,7 +192,7 @@ export const useAutomationEngine = ({
                                             : 'FAILED';
                                         const errorMsg = result && result.Error ? ` | Error: ${result.Error}` : '';
                                         onLogEventRef.current(
-                                            `Paper order ${finalStatus === 'FAILED' ? 'FAILED' : 'filled'} for ${item.index} ${item.strike} ${item.type} | Qty: ${actualExecutionQty}@${executionPrice}${errorMsg}`,
+                                            `Paper order ${finalStatus === 'FAILED' ? 'FAILED' : 'filled'} for ${item.index} ${item.strike} ${item.type} | Qty: ${actualExecutionQty}@${executionPrice} | queue ${observedQty} at ${priceVal.toFixed(2)} (level ${hit.level}) >= threshold ${tokenThreshold}${errorMsg}`,
                                             finalStatus === 'FAILED' ? 'error' : 'success',
                                             {
                                                 token: `${item.index} ${item.strike} ${item.type}`,
@@ -203,6 +200,10 @@ export const useAutomationEngine = ({
                                                 qty: actualExecutionQty,
                                                 price: executionPrice,
                                                 status: finalStatus,
+                                                observedQty,
+                                                queuePrice: priceVal,
+                                                queueLevel: hit.level,
+                                                threshold: tokenThreshold,
                                                 intOrdNo: result?.IntOrdNo || null,
                                                 tkn: item.tkn,
                                                 tokenId: item.id,
@@ -216,7 +217,7 @@ export const useAutomationEngine = ({
                             }
                         })();
                     });
-                });
+                }
             });
         }, 100);
 

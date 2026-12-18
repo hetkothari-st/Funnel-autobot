@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Activity, Database, Plus, Trash2, LayoutGrid, Monitor, Eye, EyeOff, CheckSquare, Square, PanelLeftClose, PanelLeft, Columns, LogOut } from 'lucide-react';
+import { Activity, Database, Plus, Trash2, LayoutGrid, Monitor, Eye, EyeOff, CheckSquare, Square, PanelLeftClose, PanelLeft, Columns, LogOut, Maximize2, Minimize2, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useMarketData } from './hooks/useMarketData';
 import MonitorDashboard from './components/MonitorDashboard';
@@ -51,6 +51,19 @@ const App = () => {
 
     // Autobot Terminal Visibility State
     const [isAutobotVisible, setIsAutobotVisible] = useState(false);
+    // Full screen: the Autobot covers the whole window. The Funnel stays mounted underneath,
+    // so strikes, depth forwarding and alerts keep running.
+    const [isAutobotMaximized, setIsAutobotMaximized] = useState(false);
+
+    useEffect(() => {
+        if (!isAutobotMaximized) return;
+        const onKey = (e) => { if (e.key === 'Escape') setIsAutobotMaximized(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isAutobotMaximized]);
+
+    const openAutobotFullScreen = () => { setIsAutobotVisible(true); setIsAutobotMaximized(true); };
+    const hideAutobot = () => { setIsAutobotMaximized(false); setIsAutobotVisible(false); };
 
     useEffect(() => {
         localStorage.setItem('mt_monitors_list', JSON.stringify(monitors));
@@ -293,13 +306,20 @@ const App = () => {
                         </button>
                     </div>
                     <button
-                        onClick={() => setIsAutobotVisible(!isAutobotVisible)}
+                        onClick={() => (isAutobotVisible ? hideAutobot() : setIsAutobotVisible(true))}
                         className={cn("w-full mt-2 py-1.5 rounded text-[10px] font-bold flex items-center justify-center gap-1.5 transition-all",
                             isAutobotVisible ? "bg-purple-600/30 text-purple-400 border border-purple-500/30 shadow-[0_0_10px_rgba(168,85,247,0.2)]" : "bg-white/5 text-white/50 border border-transparent hover:bg-white/10 hover:text-white"
                         )}
                     >
                         <Monitor size={12} />
                         {isAutobotVisible ? "Hide Autobot Terminal" : "Show Autobot Terminal"}
+                    </button>
+                    <button
+                        onClick={openAutobotFullScreen}
+                        className="w-full mt-1.5 py-1.5 rounded text-[10px] font-bold flex items-center justify-center gap-1.5 transition-all bg-white/5 text-white/50 border border-transparent hover:bg-white/10 hover:text-white"
+                    >
+                        <Maximize2 size={12} />
+                        Autobot full screen
                     </button>
                 </div>
 
@@ -492,15 +512,31 @@ const App = () => {
                 </div>
 
                 {isAutobotVisible && (
-                    <div className="w-1/2 h-full border-l border-white/10 bg-black flex-none flex flex-col shadow-[-10px_0_30px_rgba(0,0,0,0.5)] z-20">
+                    <div className={cn(
+                        "bg-black flex flex-col",
+                        isAutobotMaximized
+                            ? "fixed inset-0 z-[100]"
+                            : "w-1/2 h-full border-l border-white/10 flex-none shadow-[-10px_0_30px_rgba(0,0,0,0.5)] z-20"
+                    )}>
                         <div className="bg-[#0a0a0e] p-2 flex items-center justify-between border-b border-white/10">
                             <div className="flex items-center gap-2">
                                 <div className="w-2 h-2 rounded-full bg-purple-500 animate-pulse" />
                                 <span className="text-xs font-black uppercase text-purple-400 tracking-widest">Autobot Terminal</span>
                             </div>
-                            <button onClick={() => setIsAutobotVisible(false)} className="text-white/30 hover:text-rose-400 p-1 rounded-md transition-colors">
-                                <Trash2 size={12} />
-                            </button>
+                            <div className="flex items-center gap-1">
+                                <button
+                                    onClick={() => setIsAutobotMaximized(v => !v)}
+                                    title={isAutobotMaximized ? "Exit full screen (Esc)" : "Full screen"}
+                                    aria-label={isAutobotMaximized ? "Exit full screen" : "Full screen"}
+                                    className="flex items-center gap-1.5 text-[10px] font-bold text-white/50 hover:text-white hover:bg-white/10 px-2 py-1 rounded-md transition-colors"
+                                >
+                                    {isAutobotMaximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+                                    {isAutobotMaximized ? "Exit full screen" : "Full screen"}
+                                </button>
+                                <button onClick={hideAutobot} title="Hide Autobot Terminal" aria-label="Hide Autobot Terminal" className="text-white/30 hover:text-rose-400 p-1 rounded-md transition-colors">
+                                    <X size={14} />
+                                </button>
+                            </div>
                         </div>
                         <iframe
                             id="autobot-iframe"
