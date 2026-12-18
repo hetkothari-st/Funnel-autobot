@@ -271,12 +271,13 @@ const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRem
                 <th className="py-2 px-4">Contract</th>
                 <th className="py-2 px-4 text-center w-[60px]">Side</th>
                 <th className="py-2 px-4 text-right w-[70px]">Qty</th>
+                <th className="py-2 px-4 text-right w-[80px]">Price</th>
                 <th className="py-2 px-4 pr-6 text-center w-[100px]">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.01]">
               {executedOrders.length === 0 ? (
-                <tr><td colSpan="5" className="py-10 text-center text-white/10 text-[10px] uppercase font-bold">No history</td></tr>
+                <tr><td colSpan="6" className="py-10 text-center text-white/10 text-[10px] uppercase font-bold">No history</td></tr>
               ) : (
                 executedOrders.map((order) => (
                   <tr key={order.id} className="group hover:bg-white/[0.02] transition-colors">
@@ -286,6 +287,7 @@ const OrderBook = React.memo(({ pendingOrders, executedOrders, onClearAll, onRem
                       <span className={cn("px-1.5 py-0.5 rounded text-[8px] font-black border uppercase", order.side.toUpperCase() === 'BUY' ? "text-emerald-400 border-emerald-500/20" : "text-rose-400 border-rose-500/20")}>{order.side.substring(0, 3)}</span>
                     </td>
                     <td className="py-2 px-3 text-right font-mono text-sm font-black text-yellow-500">{order.qty}</td>
+                    <td className="py-2 px-3 text-right font-mono text-sm font-black text-white/80">{Number.isFinite(Number(order.price)) && Number(order.price) > 0 ? Number(order.price).toFixed(2) : '—'}</td>
                     <td className="py-2 px-3 pr-4 text-center"><ExchangeStatusBadge exStatus={order.exStatus} /></td>
                   </tr>
                 ))
